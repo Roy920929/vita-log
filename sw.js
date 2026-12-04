@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vita-log-pwa-v2.1';
+const CACHE_NAME = 'vita-log-pwa-v2.2';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -21,7 +21,20 @@ const APP_SHELL_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL_ASSETS))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        APP_SHELL_ASSETS.map((asset) =>
+          fetch(asset, { cache: 'no-cache' })
+            .then((resp) => {
+              if (resp && resp.ok) {
+                return cache.put(asset, resp);
+              }
+              return cache.add(asset);
+            })
+            .catch(() => cache.add(asset))
+        )
+      )
+    )
   );
   self.skipWaiting();
 });
@@ -50,13 +63,15 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation requests: network first with offline fallback to cached index.html
+  // Navigation requests: network first (bypassing HTTP cache) with offline fallback
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-cache' })
         .then((response) => {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', clone));
+          if (response && response.ok) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', clone));
+          }
           return response;
         })
         .catch(() => caches.match('./index.html'))
@@ -64,7 +79,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static app shell assets: stale-while-revalidate
+  // App code & styles (.js, .css, .webmanifest): network first so iOS PWA always runs latest version when online
+  const isCodeOrStyle = /\.(?:js|css|webmanifest)$/i.test(url.pathname);
+  if (isCodeOrStyle) {
+    event.respondWith(
+      fetch(request, { cache: 'no-cache' })
+        .then((response) => {
+          if (response && response.ok && response.type === 'basic') {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Icons & static media: cache first with background refresh
   event.respondWith(
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)

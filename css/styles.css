@@ -244,6 +244,10 @@ button {
   letter-spacing: 0.3px;
 }
 
+.version-badge:empty {
+  display: none;
+}
+
 .offline-badge {
   font-size: 11px;
   font-weight: 700;

@@ -270,8 +270,11 @@ export function openSettingsModal({ onSaved }) {
       </div>
 
       <!-- App Version Info -->
-      <div class="field-hint" style="text-align:center;padding-top:2px;">
-        VITA log 網頁版（iOS PWA）目前版本：<strong>${escapeHtml(APP_VERSION)}</strong>
+      <div class="form-section" style="align-items:center;text-align:center;">
+        <div class="field-hint">
+          VITA log 網頁版（iOS PWA）目前版本：<strong>${escapeHtml(APP_VERSION)}</strong>
+        </div>
+        <button type="button" class="btn btn-secondary btn-xs" id="btn-force-refresh-pwa">🔄 檢查並套用最新版（不清除個人資料）</button>
       </div>
     `,
     footerHtml: `
@@ -464,6 +467,23 @@ export function openSettingsModal({ onSaved }) {
           hideLoading();
           showErrorModal(err);
         }
+      });
+
+      sheet.querySelector('#btn-force-refresh-pwa')?.addEventListener('click', async () => {
+        showLoading('正在檢查最新版本...', '僅刷新靜態快取，完整保留您的本機飲食與設定資料');
+        try {
+          if ('caches' in window) {
+            const keys = await caches.keys();
+            await Promise.all(keys.map((k) => caches.delete(k)));
+          }
+          if ('serviceWorker' in navigator) {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            await Promise.all(regs.map((r) => r.update().catch(() => {})));
+          }
+        } catch {
+          // Safe to proceed with reload
+        }
+        window.location.reload();
       });
 
       sheet.querySelector('#btn-set-cancel')?.addEventListener('click', close);

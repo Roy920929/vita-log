@@ -1025,10 +1025,30 @@ function wireOfflineIndicator() {
 
 function registerServiceWorker() {
   if ('serviceWorker' in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let hasReloaded = false;
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !hasReloaded) {
+        hasReloaded = true;
+        window.location.reload();
+      }
+    });
+
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch((err) => {
-        console.warn('Service Worker registration failed:', err);
-      });
+      navigator.serviceWorker
+        .register('./sw.js', { scope: './', updateViaCache: 'none' })
+        .then((reg) => {
+          reg.update().catch(() => {});
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+              reg.update().catch(() => {});
+            }
+          });
+        })
+        .catch((err) => {
+          console.warn('Service Worker registration failed:', err);
+        });
     });
   }
 }
