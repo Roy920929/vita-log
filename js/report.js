@@ -96,7 +96,8 @@ export function openReportModal({ onJumpToDate, onDataChanged }) {
                             <span>F ${formatOneDecimal(r.fatGrams)}g</span>
                             <span>C ${formatOneDecimal(r.carbsGrams)}g</span>
                             <span style="color:var(--water)">💧 ${r.waterMl}/${r.waterGoalMl}ml</span>
-                            <span>🔥 運動 ${r.activeKcal}kcal</span>
+                            <span>🔥 活動 ${r.activeKcal}kcal</span>
+                            ${r.steps > 0 ? `<span>👣 ${r.steps.toLocaleString()}步</span>` : ''}
                           </div>
                           ${
                             r.foodSummary

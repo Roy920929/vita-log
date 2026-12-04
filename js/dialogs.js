@@ -3,6 +3,8 @@
 // ============================================================================
 
 import {
+  BMR_FORMULA_MODES,
+  DAILY_ACTIVITY_MULTIPLIERS,
   DEFAULT_MODEL_ID,
   FOOD_CATEGORIES,
   MEAL_TYPES,
@@ -12,6 +14,7 @@ import {
   clamp,
   formatOneDecimal,
   formatTimeHHmm,
+  getSafeActivityMultiplier,
   getTodayIso,
   inferMealType,
   replaceDateKeepingTime,
@@ -70,7 +73,7 @@ export function openSettingsModal({ onSaved }) {
         <div class="field">
           <label for="set-model">使用模型（預設 ${DEFAULT_MODEL_ID}）</label>
           <input type="text" id="set-model" value="${escapeHtml(modelId)}" placeholder="${DEFAULT_MODEL_ID}">
-          <span class="field-hint">遇到 HTTP 404 時將自動偵測可用模型並切換重試（嚴禁舊版 1.5 / 2.0-flash-exp / 2.5-flash）。</span>
+          <span class="field-hint">每次請求具備 25 秒逾時保護；遇 HTTP 503/429/500 或逾時自動等待 1.5 秒重試，失敗或遇 404 時將自動降級切換備援視覺模型（不覆蓋您此處儲存的預設模型）。</span>
         </div>
         <button type="button" class="btn btn-tonal btn-sm" id="btn-test-gemini">🔍 測試連線 / 自動偵測可用模型</button>
         <div id="gemini-detect-box" class="alert-box hidden" style="white-space:pre-wrap;font-size:12.5px;"></div>
@@ -108,14 +111,41 @@ export function openSettingsModal({ onSaved }) {
         <div class="form-row">
           <div class="field">
             <label for="set-bf">體脂率 %（選填）</label>
-            <input type="number" id="set-bf" inputmode="decimal" step="0.1" placeholder="填寫自動用 Katch-McArdle" value="${profile.bodyFatPercent ?? ''}">
+            <input type="number" id="set-bf" inputmode="decimal" step="0.1" placeholder="換算 LBM 除脂體重" value="${profile.bodyFatPercent ?? ''}">
           </div>
           <div class="field">
-            <label for="set-muscle">肌肉量 kg（選填）</label>
-            <input type="number" id="set-muscle" inputmode="decimal" step="0.1" placeholder="選填記錄" value="${profile.muscleMassKg ?? ''}">
+            <label for="set-muscle">骨骼肌／肌肉量 kg（選填）</label>
+            <input type="number" id="set-muscle" inputmode="decimal" step="0.1" placeholder="自動換算骨骼肌率 %" value="${profile.muscleMassKg ?? ''}">
           </div>
         </div>
+        <div class="field">
+          <label for="set-bmr-mode">BMR 計算公式模式</label>
+          <select id="set-bmr-mode">
+            ${BMR_FORMULA_MODES.map(
+              (m) => `<option value="${m.id}" ${(profile.bmrFormulaMode || 'AUTO') === m.id ? 'selected' : ''}>${escapeHtml(m.label)}</option>`
+            ).join('')}
+          </select>
+        </div>
+        <div class="field ${(profile.bmrFormulaMode || 'AUTO') === 'CUSTOM' ? '' : 'hidden'}" id="set-custom-bmr-wrap">
+          <label for="set-custom-bmr">自訂實測 BMR（kcal，例：InBody 實測基礎代謝）</label>
+          <input type="number" id="set-custom-bmr" inputmode="numeric" min="500" max="6000" placeholder="例如：1760" value="${profile.customBmrKcal ?? ''}">
+        </div>
+        <div id="bmr-cunningham-tip" class="hidden"></div>
         <div id="bmr-live-box" class="alert-box"></div>
+        <div class="field">
+          <label for="set-activity-mult">日常活動係數（涵蓋上班坐姿與食物產熱效應 TEF）</label>
+          <select id="set-activity-mult">
+            ${DAILY_ACTIVITY_MULTIPLIERS.map((opt) => {
+              const currentMult = getSafeActivityMultiplier(profile);
+              const isSel = Math.abs(currentMult - opt.value) < 0.005;
+              return `<option value="${opt.value.toFixed(2)}" ${isSel ? 'selected' : ''}>${escapeHtml(opt.label)}</option>`;
+            }).join('')}
+          </select>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="set-bmr-floor" ${profile.bmrFloorEnabled !== false ? 'checked' : ''}>
+          <span>🛡️ 不低於 BMR 保護開關（扣除赤字若低於 BMR 自動保底為 BMR）</span>
+        </label>
       </div>
 
       <!-- Weight Goal Calculator -->
@@ -246,6 +276,7 @@ export function openSettingsModal({ onSaved }) {
       const readDraftProfile = () => {
         const bfVal = sheet.querySelector('#set-bf').value.trim();
         const muscleVal = sheet.querySelector('#set-muscle').value.trim();
+        const customBmrVal = sheet.querySelector('#set-custom-bmr').value.trim();
         const twVal = sheet.querySelector('#set-target-weight').value.trim();
         return {
           gender: sheet.querySelector('#set-gender').value,
@@ -254,6 +285,10 @@ export function openSettingsModal({ onSaved }) {
           weightKg: clamp(Number(sheet.querySelector('#set-weight').value) || 70, 25, 300),
           bodyFatPercent: bfVal === '' ? null : clamp(Number(bfVal), 3, 69),
           muscleMassKg: muscleVal === '' ? null : clamp(Number(muscleVal), 10, 150),
+          bmrFormulaMode: sheet.querySelector('#set-bmr-mode').value || 'AUTO',
+          customBmrKcal: customBmrVal === '' ? null : clamp(Math.round(Number(customBmrVal)), 500, 6000),
+          dailyActivityMultiplier: clamp(Number(sheet.querySelector('#set-activity-mult').value) || 1.15, 1.0, 2.0),
+          bmrFloorEnabled: Boolean(sheet.querySelector('#set-bmr-floor')?.checked),
           targetWeightKg: twVal === '' ? null : clamp(Number(twVal), 25, 250),
           targetWeeks: clamp(Number(sheet.querySelector('#set-target-weeks').value) || 12, 1, 200),
           dailyWorkoutGoalKcal: clamp(Number(sheet.querySelector('#set-workout-goal').value) || 350, 50, 3000),
@@ -277,14 +312,61 @@ export function openSettingsModal({ onSaved }) {
 
       const updateLiveCalculators = () => {
         const draft = readDraftProfile();
+        sheet
+          .querySelector('#set-custom-bmr-wrap')
+          ?.classList.toggle('hidden', draft.bmrFormulaMode !== 'CUSTOM');
+
         const bmr = calculateBmrDetails(draft);
+        const mult = getSafeActivityMultiplier(draft);
+        const baseDaily = Math.round(bmr.bmrKcal * mult);
         const badge = sheet.querySelector('#bmr-formula-badge');
         const bmrBox = sheet.querySelector('#bmr-live-box');
+        const cunTip = sheet.querySelector('#bmr-cunningham-tip');
+
         badge.textContent = bmr.formulaName;
-        if (bmr.leanBodyMassKg !== null) {
-          bmrBox.innerHTML = `基礎代謝 <strong>${bmr.bmrKcal} kcal/日</strong>（已採 <strong>Katch-McArdle</strong>：除脂體重 LBM = ${bmr.leanBodyMassKg} kg → 370 + 21.6 × ${bmr.leanBodyMassKg}）`;
-        } else {
-          bmrBox.innerHTML = `基礎代謝 <strong>${bmr.bmrKcal} kcal/日</strong>（未填體脂率，採用 <strong>Mifflin-St Jeor</strong> 公式）`;
+
+        const muscleLine =
+          bmr.skeletalMuscleRatePct !== null
+            ? `<div style="margin-top:4px;">💪 骨骼肌率：<strong>${formatOneDecimal(bmr.skeletalMuscleRatePct)}%</strong>（${formatOneDecimal(draft.muscleMassKg)} ÷ ${formatOneDecimal(draft.weightKg)} kg${bmr.isHighMuscleRate ? '・高肌肉量族群' : ''}）</div>`
+            : '';
+        const lbmLine =
+          bmr.leanBodyMassKg !== null
+            ? `・除脂體重 LBM ${bmr.leanBodyMassKg} kg`
+            : '';
+        const fallbackLine = bmr.fallbackNotice
+          ? `<div style="margin-top:4px;color:var(--warning);font-size:12px;">ℹ️ ${escapeHtml(bmr.fallbackNotice)}</div>`
+          : '';
+
+        bmrBox.innerHTML = `
+          <div>基礎代謝 <strong>${bmr.bmrKcal} kcal/日</strong>（<strong>${escapeHtml(bmr.formulaName)}</strong>：${escapeHtml(bmr.formulaEquation)}${lbmLine}）</div>
+          <div style="margin-top:4px;font-size:12.5px;color:var(--text-secondary);">日常靜態消耗（BMR × ${mult.toFixed(2)}）：<strong>${baseDaily} kcal/日</strong></div>
+          ${muscleLine}
+          ${fallbackLine}
+        `;
+
+        if (cunTip) {
+          if (bmr.shouldSuggestCunningham) {
+            cunTip.classList.remove('hidden');
+            cunTip.innerHTML = `
+              <div class="alert-box warn" style="display:flex;flex-direction:column;gap:6px;">
+                <div>
+                  🏋️ 您的骨骼肌率為 <strong>${formatOneDecimal(bmr.skeletalMuscleRatePct)}%</strong>（達${draft.gender === 'FEMALE' ? '女性 ≥ 34%' : '男性 ≥ 42%'}高肌肉量標準），建議切換為 <strong>Cunningham（500 + 22 × LBM）</strong>公式以避免基礎代謝低估！
+                  ${bmr.leanBodyMassKg === null ? '<br><span style="font-size:12px;">（提醒：切換前請先填寫上方「體脂率 %」以準確換算除脂體重 LBM）</span>' : ''}
+                </div>
+                <div>
+                  <button type="button" class="btn btn-warning btn-xs" id="btn-switch-cunningham">✨ 一鍵切換為 Cunningham 公式</button>
+                </div>
+              </div>
+            `;
+            cunTip.querySelector('#btn-switch-cunningham')?.addEventListener('click', () => {
+              sheet.querySelector('#set-bmr-mode').value = 'CUNNINGHAM';
+              updateLiveCalculators();
+              showToast('已切換為 Cunningham 公式');
+            });
+          } else {
+            cunTip.classList.add('hidden');
+            cunTip.innerHTML = '';
+          }
         }
 
         const plan = calculateWeightGoalPlan(draft);
@@ -306,7 +388,7 @@ export function openSettingsModal({ onSaved }) {
               目標${actionWord} <strong>${diffKg} kg</strong>（共需 ${Math.abs(plan.totalDeficitKcal).toLocaleString()} kcal）
             </div>
             <div>
-              • 每日需${isLoss ? '赤字' : '盈餘'}：<strong>${Math.abs(plan.requiredDailyDeficit)} kcal/日</strong>（含運動目標 TDEE 約 ${plan.estimatedDailyTdeeWithWorkoutGoal} kcal）<br>
+              • 每日需${isLoss ? '赤字' : '盈餘'}：<strong>${Math.abs(plan.requiredDailyDeficit)} kcal/日</strong>（含係數 ${plan.activityMultiplier.toFixed(2)} 與運動目標 TDEE 約 ${plan.estimatedDailyTdeeWithWorkoutGoal} kcal）<br>
               • 建議每日攝取上限：<strong>${plan.recommendedDailyIntakeKcal} kcal</strong><br>
               • 按計畫（${plan.targetWeeks} 週）預計達標日：<strong>${plan.plannedTargetDateIso}</strong>
               ${
@@ -346,6 +428,11 @@ export function openSettingsModal({ onSaved }) {
         '#set-height',
         '#set-weight',
         '#set-bf',
+        '#set-muscle',
+        '#set-bmr-mode',
+        '#set-custom-bmr',
+        '#set-activity-mult',
+        '#set-bmr-floor',
         '#set-target-weight',
         '#set-target-weeks',
         '#set-workout-goal',
@@ -445,9 +532,9 @@ export function openMealPreviewModal({ analysisResult, targetDateIso, onSaved })
                 : ''
             }
             <div class="alert-box">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:4px;">
                 <strong>分析摘要（已選 ${selectedItems.length} 項・${totalKcal} kcal・P ${formatOneDecimal(totalP)}g）</strong>
-                <span class="badge badge-ai">${escapeHtml(currentResult.modelUsed)}</span>
+                <span class="badge ${currentResult.wasAutoSwitched ? 'badge-warn' : 'badge-ai'}">${escapeHtml(currentResult.modelDisplayLabel || currentResult.modelUsed)}</span>
               </div>
               <div style="font-size:12.5px;color:var(--text-secondary);">${escapeHtml(currentResult.overallSummary)}</div>
             </div>
@@ -569,7 +656,7 @@ export function openMealPreviewModal({ analysisResult, targetDateIso, onSaved })
               currentItems: items,
               refinementNote: note,
               calibrations: store.getCalibrations(20),
-              onModelAutoSwitched: (m) => store.saveModelId(m)
+              onStatusUpdate: (sub) => showLoading('AI 重新計算中...', sub)
             });
             hideLoading();
             currentResult = recalc;
@@ -708,9 +795,9 @@ export function openNutritionLabelModal({ labelResult, targetDateIso, onSaved })
               : ''
           }
           <div class="alert-box">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:4px;">
               <strong>${escapeHtml(labelResult.conversionNote)}</strong>
-              <span class="badge badge-ai">${escapeHtml(labelResult.modelUsed)}</span>
+              <span class="badge ${labelResult.wasAutoSwitched ? 'badge-warn' : 'badge-ai'}">${escapeHtml(labelResult.modelDisplayLabel || labelResult.modelUsed)}</span>
             </div>
           </div>
 
@@ -922,7 +1009,7 @@ export function openTextMealModal({ targetDateIso, onAnalyzed }) {
             modelId: store.getModelId(),
             mealDescription: text,
             calibrations: store.getCalibrations(20),
-            onModelAutoSwitched: (m) => store.saveModelId(m)
+            onStatusUpdate: (sub) => showLoading('AI 解析文字餐點中...', sub)
           });
           hideLoading();
           close();
@@ -1071,7 +1158,7 @@ export function openManualFoodModal({ entry = null, targetDateIso, onSaved }) {
             weightHintGrams: rawGrams !== '' ? Number(rawGrams) : null,
             lockedCalories,
             calibrations: store.getCalibrations(20),
-            onModelAutoSwitched: (m) => store.saveModelId(m)
+            onStatusUpdate: (sub) => showLoading('AI 估算營養素中...', sub)
           });
           hideLoading();
           sheet.querySelector('#mf-cat').value = res.category;
@@ -1083,10 +1170,11 @@ export function openManualFoodModal({ entry = null, targetDateIso, onSaved }) {
           if (res.note && !sheet.querySelector('#mf-note').value.trim()) {
             sheet.querySelector('#mf-note').value = res.note;
           }
+          const switchSuffix = res.wasAutoSwitched ? `（${res.modelDisplayLabel}）` : '';
           showToast(
             lockedCalories
-              ? `已鎖定 ${lockedCalories} kcal 完成 P/F/C 反推！`
-              : `AI 已填寫完成（${res.calories} kcal）`
+              ? `已鎖定 ${lockedCalories} kcal 完成 P/F/C 反推${switchSuffix}`
+              : `AI 已填寫完成（${res.calories} kcal）${switchSuffix}`
           );
         } catch (err) {
           hideLoading();
@@ -1685,9 +1773,9 @@ export function openHomeWorkoutModal({ planResult, targetDateIso, onLogged }) {
     title: `🔥 ${planResult.title}`,
     bodyHtml: `
       <div class="alert-box">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:4px;">
           <strong>約 ${planResult.totalMinutes} 分鐘・預估消耗 ${planResult.estimatedCalories} kcal</strong>
-          <span class="badge badge-ai">${escapeHtml(planResult.modelUsed)}</span>
+          <span class="badge ${planResult.wasAutoSwitched ? 'badge-warn' : 'badge-ai'}">${escapeHtml(planResult.modelDisplayLabel || planResult.modelUsed)}</span>
         </div>
         <div style="font-size:12.5px;color:var(--text-secondary);">${escapeHtml(planResult.summary)}</div>
       </div>
@@ -1739,9 +1827,9 @@ export function openNextMealModal({ recResult, targetDateIso, onLogged }) {
     title: '✨ AI 下一餐推薦',
     bodyHtml: `
       <div class="alert-box">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:4px;">
           <strong>今日缺口策略建議</strong>
-          <span class="badge badge-ai">${escapeHtml(recResult.modelUsed)}</span>
+          <span class="badge ${recResult.wasAutoSwitched ? 'badge-warn' : 'badge-ai'}">${escapeHtml(recResult.modelDisplayLabel || recResult.modelUsed)}</span>
         </div>
         <div style="font-size:12.5px;color:var(--text-secondary);">${escapeHtml(recResult.adviceSummary)}</div>
       </div>

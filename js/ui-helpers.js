@@ -138,20 +138,27 @@ export async function copyTextToClipboard(text) {
 export function showErrorModal(errOrTitle, optionalDetail = '') {
   let title = '發生錯誤';
   let detail = '';
+  let bannerMessage = '';
 
   if (errOrTitle && typeof errOrTitle === 'object') {
     title = errOrTitle.title || errOrTitle.name || '操作失敗';
     detail = errOrTitle.detailMessage || errOrTitle.stack || errOrTitle.message || String(errOrTitle);
+    bannerMessage = errOrTitle.bannerMessage || '';
   } else {
     title = String(errOrTitle || '發生錯誤');
     detail = String(optionalDetail || '');
   }
 
-  const fullCopyText = `【${title}】\n${detail}`;
+  const fullCopyText = `${bannerMessage ? `${bannerMessage}\n\n` : ''}【${title}】\n${detail}`;
 
   openModal({
     title: `⚠️ ${title}`,
     bodyHtml: `
+      ${
+        bannerMessage
+          ? `<div class="alert-box warn"><strong>🚧 ${escapeHtml(bannerMessage)}</strong></div>`
+          : ''
+      }
       <div class="alert-box danger">
         以下為完整錯誤訊息，您可以捲動檢視或一鍵複製以利排錯：
       </div>

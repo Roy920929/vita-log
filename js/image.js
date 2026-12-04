@@ -22,13 +22,15 @@ function loadImageElement(file) {
 }
 
 /**
- * Compresses an image File proportionally to max 1024px long side, JPEG quality 0.82,
+ * Compresses an image File proportionally to max long edge (default 1024px) and JPEG quality (default 0.82),
  * and returns Base64 payload + preview Data URL.
  */
-export async function compressImageToBase64(file) {
+export async function compressImageToBase64(file, options = {}) {
   if (!file) {
     throw new Error('未選擇任何圖片檔案。');
   }
+  const maxLongEdge = Number(options.maxLongEdge) > 0 ? Number(options.maxLongEdge) : MAX_LONG_EDGE;
+  const jpegQuality = Number(options.quality) > 0 && Number(options.quality) <= 1 ? Number(options.quality) : JPEG_QUALITY;
 
   let source = null;
   let origWidth = 0;
@@ -61,7 +63,7 @@ export async function compressImageToBase64(file) {
   }
 
   const longEdge = Math.max(origWidth, origHeight);
-  const scale = longEdge > MAX_LONG_EDGE ? MAX_LONG_EDGE / longEdge : 1;
+  const scale = longEdge > maxLongEdge ? maxLongEdge / longEdge : 1;
   const targetWidth = Math.max(1, Math.round(origWidth * scale));
   const targetHeight = Math.max(1, Math.round(origHeight * scale));
 
@@ -84,7 +86,7 @@ export async function compressImageToBase64(file) {
     source.close();
   }
 
-  const dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
+  const dataUrl = canvas.toDataURL('image/jpeg', jpegQuality);
   const commaIdx = dataUrl.indexOf(',');
   if (commaIdx === -1) {
     throw new Error('圖片轉為 JPEG Base64 失敗。');

@@ -15,11 +15,17 @@ import {
 import { store } from './storage.js';
 import { compressImageToBase64 } from './image.js';
 import {
+  analyzeFitnessScreenshot,
   analyzeMealPhoto,
   analyzeNutritionLabel,
   recommendHomeWorkout,
   recommendNextMeal
 } from './gemini.js';
+import {
+  openShortcutPasteModal,
+  openSyncConfirmModal,
+  parseShortcutSyncText
+} from './sync.js';
 import {
   attachTwoStepSwipeDelete,
   escapeHtml,
@@ -62,13 +68,13 @@ function renderAll() {
   const snapshot = store.getDailySnapshot(dateIso);
   const override = snapshot?.workoutDayOverride ?? null;
 
-  const budget = calculateCalorieBudget(profile, entries, workouts, override);
+  const budget = calculateCalorieBudget(profile, entries, workouts, override, snapshot);
 
   renderDateSwitcher(dateIso);
   renderBudgetCard(budget, profile);
   renderAiActionsPanel(budget, profile, entries);
   renderWaterCard(waterMl, profile.dailyWaterGoalMl || 2500, waterLogs.length);
-  renderWorkoutCard(budget, profile, workouts);
+  renderWorkoutCard(budget, profile, workouts, snapshot);
   renderFoodList(entries, dateIso);
 }
 
@@ -160,12 +166,17 @@ function renderBudgetCard(budget, profile) {
           <div class="mini-stat-value">${budget.consumedCalories}</div>
         </div>
         <div class="mini-stat">
-          <div class="mini-stat-label">BMR (${budget.bmrFormulaName === 'Katch-McArdle' ? 'KM' : 'MSJ'})</div>
+          <div class="mini-stat-label">BMR (${escapeHtml(budget.bmrShortLabel || 'MSJ')})</div>
           <div class="mini-stat-value">${budget.bmrCalories}</div>
         </div>
       </div>
 
       <div class="formula-note">${escapeHtml(budget.formulaBreakdown)}</div>
+      ${
+        budget.isBmrFloorApplied
+          ? `<div class="bmr-floor-note">${escapeHtml(budget.bmrFloorNote)}</div>`
+          : ''
+      }
 
       <div class="macros-grid">
         <div class="macro-item">
@@ -303,7 +314,7 @@ function renderAiActionsPanel(budget, profile, entries) {
         budget,
         dietaryPreferences: profile.dietaryPreferences,
         todayEntries: entries,
-        onModelAutoSwitched: (m) => store.saveModelId(m)
+        onStatusUpdate: (sub) => showLoading('AI 規劃下一餐中...', sub)
       });
       hideLoading();
       openNextMealModal({
@@ -429,12 +440,30 @@ function renderWaterCard(waterMl, goalMl, logCount) {
   });
 }
 
-function renderWorkoutCard(budget, profile, workouts) {
+function renderWorkoutCard(budget, profile, workouts, snapshot = null) {
   const slot = document.getElementById('workout-card-slot');
   if (!slot) return;
 
   const pct = Math.min(100, Math.round((budget.activeCalories / Math.max(1, budget.workoutGoalKcal)) * 100));
   const metOptions = calculateMetCatchUpOptions(budget.exerciseGapKcal, profile.weightKg);
+
+  const hasSyncedStats = Boolean(
+    budget.syncedSteps > 0 || budget.syncedActiveKcal || budget.syncedTotalKcal
+  );
+  const syncedBadges = [];
+  if (budget.syncedSteps > 0) {
+    syncedBadges.push(`👣 ${budget.syncedSteps.toLocaleString()} 步`);
+  }
+  if (budget.syncedActiveKcal) {
+    syncedBadges.push(`🔥 活動 ${budget.syncedActiveKcal} kcal`);
+  } else if (budget.syncedActivitySource === 'STEPS' && budget.syncedActivityBurn > 0) {
+    syncedBadges.push(`🔥 步數換算 ${budget.syncedActivityBurn} kcal`);
+  }
+  if (budget.syncedTotalKcal) {
+    syncedBadges.push(
+      `⚡ 總消耗 ${budget.syncedTotalKcal} kcal${budget.isUsingTotalKcalOverride ? '（覆蓋 TDEE）' : ''}`
+    );
+  }
 
   slot.innerHTML = `
     <div class="card">
@@ -452,6 +481,26 @@ function renderWorkoutCard(budget, profile, workouts) {
       <div class="progress-track">
         <div class="progress-fill" style="width:${pct}%"></div>
       </div>
+
+      <!-- Dual-Track iOS Step & Workout Sync -->
+      <div class="sync-action-row">
+        <button type="button" class="btn btn-tonal btn-sm" id="btn-sync-screenshot">📷 截圖同步步數／運動</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-sync-shortcut">📋 從 iOS 捷徑同步</button>
+      </div>
+
+      ${
+        hasSyncedStats
+          ? `
+            <div class="synced-stats-box">
+              <div class="synced-stats-text">${escapeHtml(syncedBadges.join('・'))}</div>
+              <div class="synced-stats-actions">
+                <button type="button" class="row-mini-btn" id="btn-sync-edit">微調</button>
+                <button type="button" class="row-mini-btn danger" id="btn-sync-clear">清除</button>
+              </div>
+            </div>
+          `
+          : ''
+      }
 
       ${
         metOptions.length > 0
@@ -497,6 +546,91 @@ function renderWorkoutCard(budget, profile, workouts) {
     openWorkoutLogModal({ targetDateIso: state.selectedDateIso, onSaved: renderAll });
   });
 
+  // Track A: AI Vision Screenshot Sync
+  slot.querySelector('#btn-sync-screenshot')?.addEventListener('click', () => {
+    const input = document.getElementById('input-fitness-screenshot');
+    if (input) {
+      input.value = '';
+      input.click();
+    }
+  });
+
+  // Track B: iOS Shortcut Clipboard Sync (MUST invoke navigator.clipboard.readText() synchronously first!)
+  slot.querySelector('#btn-sync-shortcut')?.addEventListener('click', () => {
+    if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+      navigator.clipboard
+        .readText()
+        .then((clipText) => {
+          const text = String(clipText || '').trim();
+          if (text) {
+            const parsed = parseShortcutSyncText(text);
+            if (parsed.hasAnyData) {
+              openSyncConfirmModal({
+                syncData: {
+                  sourceApp: 'iOS 捷徑',
+                  summary: `已自動讀取剪貼簿（${parsed.formatDetected === 'JSON' ? 'JSON 格式' : '中文關鍵字格式'}）`,
+                  steps: parsed.steps,
+                  activeKcal: parsed.activeKcal,
+                  totalKcal: parsed.totalKcal,
+                  weightKg: parsed.weightKg,
+                  workouts: parsed.workouts,
+                  syncSource: 'SHORTCUT'
+                },
+                targetDateIso: state.selectedDateIso,
+                onSaved: renderAll
+              });
+              return;
+            }
+          }
+          openShortcutPasteModal({
+            initialText: text,
+            clipboardBlocked: false,
+            targetDateIso: state.selectedDateIso,
+            onSaved: renderAll
+          });
+        })
+        .catch(() => {
+          openShortcutPasteModal({
+            initialText: '',
+            clipboardBlocked: true,
+            targetDateIso: state.selectedDateIso,
+            onSaved: renderAll
+          });
+        });
+    } else {
+      openShortcutPasteModal({
+        initialText: '',
+        clipboardBlocked: true,
+        targetDateIso: state.selectedDateIso,
+        onSaved: renderAll
+      });
+    }
+  });
+
+  slot.querySelector('#btn-sync-edit')?.addEventListener('click', () => {
+    openSyncConfirmModal({
+      syncData: {
+        sourceApp: '已同步數據',
+        summary: '可微調當日的步數、活動消耗與手錶總消耗覆蓋模式。',
+        steps: snapshot?.steps ?? null,
+        activeKcal: snapshot?.syncedActiveKcal ?? null,
+        totalKcal: snapshot?.totalKcal ?? null,
+        useTotalKcalOverride: Boolean(snapshot?.useTotalKcalOverride),
+        weightKg: snapshot?.syncedWeightKg ?? null,
+        workouts: [],
+        syncSource: 'EDIT'
+      },
+      targetDateIso: state.selectedDateIso,
+      onSaved: renderAll
+    });
+  });
+
+  slot.querySelector('#btn-sync-clear')?.addEventListener('click', () => {
+    store.clearDailyActivity(state.selectedDateIso);
+    showToast('已清除當日同步的步數與活動消耗');
+    renderAll();
+  });
+
   slot.querySelectorAll('.met-chip').forEach((btn) => {
     btn.addEventListener('click', () => {
       const opt = metOptions[Number(btn.getAttribute('data-met-idx'))];
@@ -523,7 +657,7 @@ function renderWorkoutCard(budget, profile, workouts) {
         modelId: store.getModelId(),
         gapKcal: gap,
         weightKg: profile.weightKg,
-        onModelAutoSwitched: (m) => store.saveModelId(m)
+        onStatusUpdate: (sub) => showLoading('AI 設計居家補量菜單中...', sub)
       });
       hideLoading();
       openHomeWorkoutModal({
@@ -549,10 +683,11 @@ function renderWorkoutCard(budget, profile, workouts) {
         <div class="swipe-content">
           <div class="entry-top">
             <div class="entry-name">🏃 ${escapeHtml(w.name)}</div>
-            <div class="entry-kcal">-${w.caloriesKcal} kcal</div>
+            <div class="entry-kcal">${w.includedInActiveKcal ? `${w.caloriesKcal} kcal` : `-${w.caloriesKcal} kcal`}</div>
           </div>
           <div class="entry-meta">
             <span class="badge">${escapeHtml(w.workoutType)}</span>
+            ${w.includedInActiveKcal ? `<span class="badge badge-ai">已計入活動</span>` : ''}
             <span>${w.durationMin} 分鐘</span>
             <span>${formatTimeHHmm(w.timestamp)}</span>
             <span class="entry-actions">
@@ -748,9 +883,18 @@ function renderFoodList(entries, dateIso) {
 
 async function handleSelectedImage(file, kind) {
   if (!file) return;
-  showLoading('正在壓縮相片...', '等比例縮放至 1024px JPEG (品質 0.82)');
+  const isFitness = kind === 'fitness';
+  showLoading(
+    '正在壓縮圖片...',
+    isFitness
+      ? '等比例縮放至 1024px JPEG (品質 0.80)'
+      : '等比例縮放至 1024px JPEG (品質 0.82)'
+  );
   try {
-    const compressed = await compressImageToBase64(file);
+    const compressed = await compressImageToBase64(
+      file,
+      isFitness ? { maxLongEdge: 1024, quality: 0.80 } : { maxLongEdge: 1024, quality: 0.82 }
+    );
     if (kind === 'meal') {
       showLoading(
         'AI 餐點視覺分析中...',
@@ -763,7 +907,7 @@ async function handleSelectedImage(file, kind) {
         imageDataUrl: compressed.dataUrl,
         mimeType: compressed.mimeType,
         calibrations: store.getCalibrations(20),
-        onModelAutoSwitched: (m) => store.saveModelId(m)
+        onStatusUpdate: (sub) => showLoading('AI 餐點視覺分析中...', sub)
       });
       hideLoading();
       openMealPreviewModal({
@@ -773,6 +917,25 @@ async function handleSelectedImage(file, kind) {
           state.selectedDateIso = savedDate;
           renderAll();
         }
+      });
+    } else if (kind === 'fitness') {
+      showLoading(
+        'AI 辨識運動／步數截圖中...',
+        `截圖已壓縮至 ${compressed.width}×${compressed.height} (${compressed.approxKb} KB)`
+      );
+      const syncData = await analyzeFitnessScreenshot({
+        apiKey: store.getApiKey(),
+        modelId: store.getModelId(),
+        imageBase64: compressed.base64,
+        imageDataUrl: compressed.dataUrl,
+        mimeType: compressed.mimeType,
+        onStatusUpdate: (sub) => showLoading('AI 辨識運動／步數截圖中...', sub)
+      });
+      hideLoading();
+      openSyncConfirmModal({
+        syncData,
+        targetDateIso: state.selectedDateIso,
+        onSaved: renderAll
       });
     } else {
       showLoading(
@@ -785,7 +948,7 @@ async function handleSelectedImage(file, kind) {
         imageBase64: compressed.base64,
         imageDataUrl: compressed.dataUrl,
         mimeType: compressed.mimeType,
-        onModelAutoSwitched: (m) => store.saveModelId(m)
+        onStatusUpdate: (sub) => showLoading('AI 判讀營養標示與成分表中...', sub)
       });
       hideLoading();
       openNutritionLabelModal({
@@ -808,7 +971,8 @@ function wireFileInputs() {
     ['input-meal-camera', 'meal'],
     ['input-meal-gallery', 'meal'],
     ['input-label-camera', 'label'],
-    ['input-label-gallery', 'label']
+    ['input-label-gallery', 'label'],
+    ['input-fitness-screenshot', 'fitness']
   ];
   bindings.forEach(([id, kind]) => {
     const el = document.getElementById(id);

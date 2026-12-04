@@ -12,25 +12,38 @@ import {
 } from './models.js';
 
 const BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
+const REQUEST_TIMEOUT_MS = 25000;
+const RETRY_DELAY_MS = 1500;
+const STATIC_FALLBACK_MODEL = 'gemini-3.5-flash';
+const RETRYABLE_HTTP_STATUSES = new Set([503, 429, 500]);
+const CONGESTION_BANNER_MESSAGE = 'Google AI 伺服器暫時壅塞，請稍候 10～30 秒重試';
 
-const EXCLUDED_KEYWORDS = [
+const EXCLUDED_MODEL_SUBSTRINGS = [
+  '1.5',
+  '2.0',
+  '2.5',
   'embedding',
-  'tts',
-  'audio',
   'imagen',
   'veo',
-  'lyria',
+  'tts',
+  'audio',
   'aqa',
+  'lyria',
   'robotics',
   'computer-use'
 ];
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export class GeminiApiError extends Error {
-  constructor(title, detailMessage) {
+  constructor(title, detailMessage, options = {}) {
     super(detailMessage);
     this.name = 'GeminiApiError';
     this.title = title;
     this.detailMessage = detailMessage;
+    this.bannerMessage = options.bannerMessage || '';
   }
 }
 
@@ -49,7 +62,7 @@ export function stripMarkdownCodeFences(raw) {
 function isAllowedGeminiVisionModel(modelId) {
   const lower = String(modelId || '').toLowerCase();
   if (!lower.startsWith('gemini-')) return false;
-  if (EXCLUDED_KEYWORDS.some((kw) => lower.includes(kw))) return false;
+  if (EXCLUDED_MODEL_SUBSTRINGS.some((kw) => lower.includes(kw))) return false;
   if (FORBIDDEN_LEGACY_PREFIXES.some((prefix) => lower.startsWith(prefix))) return false;
   return true;
 }
@@ -210,24 +223,30 @@ function extractCandidateText(responseBody, modelUsed) {
   return combined;
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = 90000) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const resp = await fetch(url, { ...options, signal: controller.signal });
     const body = await resp.text();
-    return { status: resp.status, ok: resp.ok, body };
+    return { status: resp.status, ok: resp.ok, body, isTimeout: false, isNetworkError: false };
   } catch (err) {
     if (err.name === 'AbortError') {
-      throw new GeminiApiError(
-        'Gemini API 連線逾時',
-        `請求超過 ${Math.round(timeoutMs / 1000)} 秒未回應。\n請檢查網路環境或重試。`
-      );
+      return {
+        status: 0,
+        ok: false,
+        body: `請求超過 ${Math.round(timeoutMs / 1000)} 秒未回應（AbortController Timeout）`,
+        isTimeout: true,
+        isNetworkError: false
+      };
     }
-    throw new GeminiApiError(
-      '網路連線異常',
-      `無法連線至 Gemini API：${err.message}\n\n請確認目前裝置已連網，且未遭到網路防火牆或瀏覽器擴充功能攔截。`
-    );
+    return {
+      status: 0,
+      ok: false,
+      body: err.message || String(err),
+      isTimeout: false,
+      isNetworkError: true
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -243,12 +262,31 @@ export async function detectAvailableModels(apiKey) {
   }
 
   const endpoint = `${BASE_URL}/models?key=${encodeURIComponent(cleanKey)}`;
-  const res = await fetchWithTimeout(endpoint, { method: 'GET', headers: { Accept: 'application/json' } }, 25000);
+  const res = await fetchWithTimeout(
+    endpoint,
+    { method: 'GET', headers: { Accept: 'application/json' } },
+    REQUEST_TIMEOUT_MS
+  );
+
+  if (res.isTimeout) {
+    throw new GeminiApiError(
+      '查詢模型清單逾時',
+      `Endpoint: ${BASE_URL}/models\n${res.body}`,
+      { bannerMessage: CONGESTION_BANNER_MESSAGE }
+    );
+  }
+  if (res.isNetworkError) {
+    throw new GeminiApiError(
+      '網路連線異常',
+      `無法連線至 Gemini API：${res.body}\n\n請確認目前裝置已連網，且未遭到網路防火牆或瀏覽器擴充功能攔截。`
+    );
+  }
 
   if (!res.ok) {
     throw new GeminiApiError(
       `無法取得可用模型清單（HTTP ${res.status}）`,
-      `Endpoint: ${BASE_URL}/models\nHTTP Status: ${res.status}\n\nResponse Body:\n${res.body || '(空白回應)'}`
+      `Endpoint: ${BASE_URL}/models\nHTTP Status: ${res.status}\n\nResponse Body:\n${res.body || '(空白回應)'}`,
+      RETRYABLE_HTTP_STATUSES.has(res.status) ? { bannerMessage: CONGESTION_BANNER_MESSAGE } : {}
     );
   }
 
@@ -279,7 +317,7 @@ export async function detectAvailableModels(apiKey) {
   if (distinctSorted.length === 0) {
     throw new GeminiApiError(
       '未偵測到支援視覺分析的可用 Gemini 模型',
-      `已成功連線至 v1beta/models，但未找到符合條件（支援 generateContent 且非 embedding/tts/audio/imagen/停用舊版）的 Gemini 模型。\n原始模型數量：${modelsArray.length}`
+      `已成功連線至 v1beta/models，但未找到符合條件（支援 generateContent 且排除 1.5/2.0/2.5/embedding/tts/audio/imagen/veo/aqa）的 Gemini 模型。\n原始模型數量：${modelsArray.length}`
     );
   }
 
@@ -306,11 +344,34 @@ async function postGenerateContent(apiKey, modelId, requestBody) {
       },
       body: JSON.stringify(requestBody)
     },
-    90000
+    REQUEST_TIMEOUT_MS
   );
 }
 
-async function executeGenerateContentWithRetry({ apiKey, initialModelId, requestBody, onModelAutoSwitched }) {
+function isRetryableResult(res) {
+  return res.isTimeout || RETRYABLE_HTTP_STATUSES.has(res.status);
+}
+
+function formatAttemptTag(res) {
+  if (res.isTimeout) return `逾時 (${Math.round(REQUEST_TIMEOUT_MS / 1000)}s)`;
+  if (res.isNetworkError) return `網路異常 (${res.body})`;
+  return `HTTP ${res.status}`;
+}
+
+/**
+ * Executes Gemini generateContent with:
+ * - 25s AbortController timeout per request
+ * - HTTP 503 / 429 / 500 / timeout: wait 1.5s and auto-retry once
+ * - HTTP 404: skip retry on current model and immediately enter fallback chain
+ * - Fallback chain: user default -> gemini-3.5-flash -> dynamic v1beta/models eligible vision models
+ * - NEVER overwrites the user's saved default model
+ */
+async function executeGenerateContentWithRetry({
+  apiKey,
+  initialModelId,
+  requestBody,
+  onStatusUpdate = null
+}) {
   const cleanKey = String(apiKey || '').trim();
   if (!cleanKey) {
     throw new GeminiApiError(
@@ -319,59 +380,155 @@ async function executeGenerateContentWithRetry({ apiKey, initialModelId, request
     );
   }
 
-  let currentModel = sanitizeModelId(initialModelId);
-  const firstAttempt = await postGenerateContent(cleanKey, currentModel, requestBody);
+  const primaryModel = sanitizeModelId(initialModelId);
+  const triedModels = new Set();
+  const attemptsLog = [];
+  let lastResponseBody = '';
+  let primaryFailureReason = '主模型滿載自動切換';
+  let sawCongestion = false;
 
-  if (firstAttempt.ok) {
-    return {
-      usedModel: currentModel,
-      rawJsonText: extractCandidateText(firstAttempt.body, currentModel)
-    };
-  }
+  const trySingleModel = async (modelId, isPrimary) => {
+    triedModels.add(modelId);
+    if (!isPrimary && typeof onStatusUpdate === 'function') {
+      onStatusUpdate(`主模型暫時無法服務，切換備援模型：${modelId}...`);
+    }
 
-  // HTTP 404 automatic detection & one-shot fallback
-  if (firstAttempt.status === 404) {
-    let detected;
-    try {
-      detected = await detectAvailableModels(cleanKey);
-    } catch (err) {
+    let res = await postGenerateContent(cleanKey, modelId, requestBody);
+    lastResponseBody = res.body || lastResponseBody;
+
+    if (res.ok) {
+      return { ok: true, res };
+    }
+
+    // Immediate fatal errors (auth / bad request / offline network)
+    if (res.isNetworkError) {
+      attemptsLog.push(`• ${modelId}：${formatAttemptTag(res)}`);
       throw new GeminiApiError(
-        `模型 ${currentModel} 回傳 HTTP 404 且自動偵測失敗`,
-        `原始請求模型：${currentModel}\nHTTP 404 回應：\n${firstAttempt.body}\n\n自動偵測模型失敗詳情：\n${err.detailMessage || err.message}`
+        '網路連線異常',
+        `無法連線至 Gemini API：${res.body}\n\n請確認目前裝置已連網，且未遭到網路防火牆或瀏覽器擴充功能攔截。`
       );
     }
 
-    const fallbackModel =
-      detected.availableModels.find((m) => m !== currentModel) || detected.selectedModel;
-
-    if (fallbackModel && fallbackModel !== currentModel) {
-      currentModel = fallbackModel;
-      if (typeof onModelAutoSwitched === 'function') {
-        onModelAutoSwitched(currentModel);
-      }
-      const secondAttempt = await postGenerateContent(cleanKey, currentModel, requestBody);
-      if (secondAttempt.ok) {
-        return {
-          usedModel: currentModel,
-          rawJsonText: extractCandidateText(secondAttempt.body, currentModel)
-        };
-      }
+    if (res.status === 401 || res.status === 403) {
+      attemptsLog.push(`• ${modelId}：HTTP ${res.status}`);
       throw new GeminiApiError(
-        `自動切換模型至 ${currentModel} 後仍呼叫失敗（HTTP ${secondAttempt.status}）`,
-        `初次嘗試模型：${initialModelId} (HTTP 404)\n自動切換模型：${currentModel} (HTTP ${secondAttempt.status})\n可用模型清單：${detected.availableModels.join(', ')}\n\nResponse Body:\n${secondAttempt.body || '(空白回應)'}`
+        `Gemini API Key 驗證失敗（HTTP ${res.status}）`,
+        `Model: ${modelId}\nHTTP Status: ${res.status}\n\nResponse Body:\n${res.body || '(空白回應)'}`
       );
+    }
+
+    if (res.status === 400) {
+      attemptsLog.push(`• ${modelId}：HTTP 400`);
+      throw new GeminiApiError(
+        'Gemini API 請求格式錯誤（HTTP 400）',
+        `Model: ${modelId}\nHTTP Status: 400\n\nResponse Body:\n${res.body || '(空白回應)'}`
+      );
+    }
+
+    // HTTP 404: do NOT retry same model, move immediately to fallback
+    if (res.status === 404) {
+      attemptsLog.push(`• ${modelId}：HTTP 404（不重試，直接降級備援）`);
+      if (isPrimary) {
+        primaryFailureReason = '主模型不可用自動切換';
+      }
+      return { ok: false, res };
+    }
+
+    // HTTP 503 / 429 / 500 / Timeout: wait 1.5s and auto-retry once
+    if (isRetryableResult(res)) {
+      sawCongestion = true;
+      const firstTag = formatAttemptTag(res);
+      attemptsLog.push(`• ${modelId}（第 1 次）：${firstTag}`);
+      if (typeof onStatusUpdate === 'function') {
+        onStatusUpdate(`${modelId} 回應 ${firstTag}，1.5 秒後自動重試...`);
+      }
+      await sleep(RETRY_DELAY_MS);
+
+      const retryRes = await postGenerateContent(cleanKey, modelId, requestBody);
+      lastResponseBody = retryRes.body || lastResponseBody;
+      if (retryRes.ok) {
+        return { ok: true, res: retryRes };
+      }
+
+      const retryTag = formatAttemptTag(retryRes);
+      attemptsLog.push(`• ${modelId}（重試第 2 次）：${retryTag}`);
+      if (isRetryableResult(retryRes)) sawCongestion = true;
+      if (isPrimary) {
+        primaryFailureReason = '主模型滿載自動切換';
+      }
+      return { ok: false, res: retryRes };
+    }
+
+    // Any other non-2xx HTTP status: log and proceed to fallback
+    attemptsLog.push(`• ${modelId}：${formatAttemptTag(res)}`);
+    return { ok: false, res };
+  };
+
+  const buildSuccess = (usedModel, res) => {
+    const wasAutoSwitched = usedModel !== primaryModel;
+    const switchReason = wasAutoSwitched ? primaryFailureReason : '';
+    const modelDisplayLabel = wasAutoSwitched
+      ? `模型：${usedModel}（${switchReason}）`
+      : usedModel;
+
+    return {
+      usedModel,
+      requestedModel: primaryModel,
+      wasAutoSwitched,
+      switchReason,
+      modelDisplayLabel,
+      rawJsonText: extractCandidateText(res.body, usedModel)
+    };
+  };
+
+  // Step 1: Primary (user default) model
+  const primaryAttempt = await trySingleModel(primaryModel, true);
+  if (primaryAttempt.ok) {
+    return buildSuccess(primaryModel, primaryAttempt.res);
+  }
+
+  // Step 2: Static fallback model (gemini-3.5-flash)
+  if (!triedModels.has(STATIC_FALLBACK_MODEL)) {
+    const staticAttempt = await trySingleModel(STATIC_FALLBACK_MODEL, false);
+    if (staticAttempt.ok) {
+      return buildSuccess(STATIC_FALLBACK_MODEL, staticAttempt.res);
+    }
+  }
+
+  // Step 3: Dynamic v1beta/models discovery fallback (filtered vision models)
+  let dynamicModels = [];
+  try {
+    if (typeof onStatusUpdate === 'function') {
+      onStatusUpdate('正在查詢其他可用 Gemini 備援視覺模型...');
+    }
+    const detected = await detectAvailableModels(cleanKey);
+    dynamicModels = detected.availableModels.filter((m) => !triedModels.has(m)).slice(0, 3);
+  } catch (err) {
+    attemptsLog.push(`• 動態偵測 v1beta/models 失敗：${err.title || err.message}`);
+  }
+
+  for (const dynModel of dynamicModels) {
+    const dynAttempt = await trySingleModel(dynModel, false);
+    if (dynAttempt.ok) {
+      return buildSuccess(dynModel, dynAttempt.res);
     }
   }
 
   throw new GeminiApiError(
-    `Gemini API 請求失敗（HTTP ${firstAttempt.status}）`,
-    `Model: ${currentModel}\nEndpoint: ${BASE_URL}/models/${currentModel}:generateContent\nHTTP Status: ${firstAttempt.status}\n\nResponse Body:\n${firstAttempt.body || '(空白回應)'}`
+    sawCongestion
+      ? 'Gemini API 暫時滿載或逾時（已重試並嘗試所有備援模型）'
+      : 'Gemini API 呼叫失敗（已嘗試所有備援模型）',
+    `預設模型：${primaryModel}\n\n嘗試歷程：\n${attemptsLog.join('\n')}\n\n最後回應內容：\n${lastResponseBody || '(空白回應)'}`,
+    { bannerMessage: CONGESTION_BANNER_MESSAGE }
   );
 }
 
 function parseMealAnalysisJson({
   cleanedJson,
   modelUsed,
+  wasAutoSwitched = false,
+  switchReason = '',
+  modelDisplayLabel = modelUsed,
   sourceType,
   imageBase64 = null,
   imageDataUrl = null,
@@ -432,6 +589,9 @@ function parseMealAnalysisJson({
     items,
     overallSummary,
     modelUsed,
+    wasAutoSwitched,
+    switchReason,
+    modelDisplayLabel,
     sourceType,
     defaultMealType,
     imageBase64,
@@ -451,7 +611,7 @@ export async function analyzeMealPhoto({
   imageDataUrl,
   mimeType = 'image/jpeg',
   calibrations = [],
-  onModelAutoSwitched
+  onStatusUpdate = null
 }) {
   const calBlock = buildCalibrationPrompt(calibrations);
   const prompt = `你是一位專業的台灣臨床營養師與視覺份量估算專家。請仔細分析這張餐點照片中的「每一樣獨立食物單品」，並回傳嚴格符合 JSON Schema 的繁體中文分析結果。
@@ -465,16 +625,20 @@ export async function analyzeMealPhoto({
 6. reasoning 欄位請簡明說明份量與熱量估算依據（例如：約八分滿家用白碗、帶皮滷雞腿含滷汁油脂等；若有套用下方使用者個人校準習慣，請明確註記）。${calBlock}`;
 
   const requestBody = buildMultimodalRequestBody(prompt, imageBase64, mimeType, buildMealAnalysisSchema());
-  const { usedModel, rawJsonText } = await executeGenerateContentWithRetry({
-    apiKey,
-    initialModelId: modelId,
-    requestBody,
-    onModelAutoSwitched
-  });
+  const { usedModel, wasAutoSwitched, switchReason, modelDisplayLabel, rawJsonText } =
+    await executeGenerateContentWithRetry({
+      apiKey,
+      initialModelId: modelId,
+      requestBody,
+      onStatusUpdate
+    });
 
   return parseMealAnalysisJson({
     cleanedJson: stripMarkdownCodeFences(rawJsonText),
     modelUsed: usedModel,
+    wasAutoSwitched,
+    switchReason,
+    modelDisplayLabel,
     sourceType: 'AI_MEAL',
     imageBase64,
     imageDataUrl,
@@ -491,7 +655,7 @@ export async function analyzeMealFromText({
   modelId,
   mealDescription,
   calibrations = [],
-  onModelAutoSwitched
+  onStatusUpdate = null
 }) {
   const cleanText = String(mealDescription || '').trim();
   if (!cleanText) {
@@ -514,16 +678,20 @@ ${cleanText}
 4. reasoning 請簡潔說明估算基準（若有套用個人校準習慣請註記）。${calBlock}`;
 
   const requestBody = buildTextRequestBody(prompt, buildMealAnalysisSchema(), 0.2);
-  const { usedModel, rawJsonText } = await executeGenerateContentWithRetry({
-    apiKey,
-    initialModelId: modelId,
-    requestBody,
-    onModelAutoSwitched
-  });
+  const { usedModel, wasAutoSwitched, switchReason, modelDisplayLabel, rawJsonText } =
+    await executeGenerateContentWithRetry({
+      apiKey,
+      initialModelId: modelId,
+      requestBody,
+      onStatusUpdate
+    });
 
   return parseMealAnalysisJson({
     cleanedJson: stripMarkdownCodeFences(rawJsonText),
     modelUsed: usedModel,
+    wasAutoSwitched,
+    switchReason,
+    modelDisplayLabel,
     sourceType: 'AI_TEXT',
     imageBase64: null,
     imageDataUrl: null,
@@ -542,7 +710,7 @@ export async function recalculateMealAnalysis({
   currentItems,
   refinementNote,
   calibrations = [],
-  onModelAutoSwitched
+  onStatusUpdate = null
 }) {
   const cleanNote = String(refinementNote || '').trim();
   if (!cleanNote) {
@@ -590,16 +758,20 @@ ${cleanNote}
     ? buildMultimodalRequestBody(prompt, currentResult.imageBase64, 'image/jpeg', schema)
     : buildTextRequestBody(prompt, schema, 0.2);
 
-  const { usedModel, rawJsonText } = await executeGenerateContentWithRetry({
-    apiKey,
-    initialModelId: modelId,
-    requestBody,
-    onModelAutoSwitched
-  });
+  const { usedModel, wasAutoSwitched, switchReason, modelDisplayLabel, rawJsonText } =
+    await executeGenerateContentWithRetry({
+      apiKey,
+      initialModelId: modelId,
+      requestBody,
+      onStatusUpdate
+    });
 
   return parseMealAnalysisJson({
     cleanedJson: stripMarkdownCodeFences(rawJsonText),
     modelUsed: usedModel,
+    wasAutoSwitched,
+    switchReason,
+    modelDisplayLabel,
     sourceType: currentResult.sourceType,
     imageBase64: currentResult.imageBase64,
     imageDataUrl: currentResult.imageDataUrl,
@@ -619,7 +791,7 @@ export async function autoFillFoodNutrition({
   weightHintGrams = null,
   lockedCalories = null,
   calibrations = [],
-  onModelAutoSwitched
+  onStatusUpdate = null
 }) {
   const cleanName = String(foodName || '').trim();
   if (!cleanName) {
@@ -668,12 +840,13 @@ note 請簡短說明估算依據（30 字內）。${calBlock}`;
   };
 
   const requestBody = buildTextRequestBody(prompt, schema, 0.2);
-  const { usedModel, rawJsonText } = await executeGenerateContentWithRetry({
-    apiKey,
-    initialModelId: modelId,
-    requestBody,
-    onModelAutoSwitched
-  });
+  const { usedModel, wasAutoSwitched, switchReason, modelDisplayLabel, rawJsonText } =
+    await executeGenerateContentWithRetry({
+      apiKey,
+      initialModelId: modelId,
+      requestBody,
+      onStatusUpdate
+    });
 
   const cleaned = stripMarkdownCodeFences(rawJsonText);
   let root;
@@ -697,7 +870,10 @@ note 請簡短說明估算依據（30 字內）。${calBlock}`;
     fatGrams: Math.max(0, Number(root.fatGrams) || 0),
     carbsGrams: Math.max(0, Number(root.carbsGrams) || 0),
     note: String(root.note || '').trim(),
-    modelUsed: usedModel
+    modelUsed: usedModel,
+    wasAutoSwitched,
+    switchReason,
+    modelDisplayLabel
   };
 }
 
@@ -711,7 +887,7 @@ export async function analyzeNutritionLabel({
   imageBase64,
   imageDataUrl,
   mimeType = 'image/jpeg',
-  onModelAutoSwitched
+  onStatusUpdate = null
 }) {
   const prompt = `你是一位熟悉台灣衛生福利部《包裝食品營養標示應遵行事項》的專業食品營養分析師。請精確辨識照片中的「營養標示」與「成分表」，並以繁體中文輸出嚴格符合 JSON Schema 的結構化資料。
 
@@ -776,12 +952,13 @@ export async function analyzeNutritionLabel({
   };
 
   const requestBody = buildMultimodalRequestBody(prompt, imageBase64, mimeType, schema);
-  const { usedModel, rawJsonText } = await executeGenerateContentWithRetry({
-    apiKey,
-    initialModelId: modelId,
-    requestBody,
-    onModelAutoSwitched
-  });
+  const { usedModel, wasAutoSwitched, switchReason, modelDisplayLabel, rawJsonText } =
+    await executeGenerateContentWithRetry({
+      apiKey,
+      initialModelId: modelId,
+      requestBody,
+      onStatusUpdate
+    });
 
   const cleaned = stripMarkdownCodeFences(rawJsonText);
   let root;
@@ -866,7 +1043,10 @@ export async function analyzeNutritionLabel({
     ingredientsSummary: String(root.ingredientsSummary || '未偵測到完整成分表文字').trim(),
     warnings,
     imageDataUrl,
-    modelUsed: usedModel
+    modelUsed: usedModel,
+    wasAutoSwitched,
+    switchReason,
+    modelDisplayLabel
   };
 }
 
@@ -879,7 +1059,7 @@ export async function recommendHomeWorkout({
   modelId,
   gapKcal,
   weightKg,
-  onModelAutoSwitched
+  onStatusUpdate = null
 }) {
   const targetKcal = Math.min(1200, Math.max(50, Math.round(gapKcal || 200)));
   const prompt = `你是一位專業體能教練。使用者今日運動消耗還差 ${targetKcal} kcal 才達標，體重約 ${formatOneDecimal(weightKg)} kg，想在家中「無須大型器材（純徒手或單槓／啞鈴可選）」快速補齊這段熱量缺口。
@@ -915,12 +1095,13 @@ export async function recommendHomeWorkout({
   };
 
   const requestBody = buildTextRequestBody(prompt, schema, 0.4);
-  const { usedModel, rawJsonText } = await executeGenerateContentWithRetry({
-    apiKey,
-    initialModelId: modelId,
-    requestBody,
-    onModelAutoSwitched
-  });
+  const { usedModel, wasAutoSwitched, switchReason, modelDisplayLabel, rawJsonText } =
+    await executeGenerateContentWithRetry({
+      apiKey,
+      initialModelId: modelId,
+      requestBody,
+      onStatusUpdate
+    });
 
   const cleaned = stripMarkdownCodeFences(rawJsonText);
   let root;
@@ -946,7 +1127,10 @@ export async function recommendHomeWorkout({
           tip: String(ex?.tip || '').trim()
         })).filter((ex) => ex.name)
       : [],
-    modelUsed: usedModel
+    modelUsed: usedModel,
+    wasAutoSwitched,
+    switchReason,
+    modelDisplayLabel
   };
 }
 
@@ -960,7 +1144,7 @@ export async function recommendNextMeal({
   budget,
   dietaryPreferences,
   todayEntries,
-  onModelAutoSwitched
+  onStatusUpdate = null
 }) {
   const remainP = Math.round(budget.targetProteinG - budget.consumedProteinG);
   const remainF = Math.round(budget.targetFatG - budget.consumedFatG);
@@ -1026,12 +1210,13 @@ ${dietaryPreferences || '無特別限制，偏向均衡健康台灣外食'}
   };
 
   const requestBody = buildTextRequestBody(prompt, schema, 0.5);
-  const { usedModel, rawJsonText } = await executeGenerateContentWithRetry({
-    apiKey,
-    initialModelId: modelId,
-    requestBody,
-    onModelAutoSwitched
-  });
+  const { usedModel, wasAutoSwitched, switchReason, modelDisplayLabel, rawJsonText } =
+    await executeGenerateContentWithRetry({
+      apiKey,
+      initialModelId: modelId,
+      requestBody,
+      onStatusUpdate
+    });
 
   const cleaned = stripMarkdownCodeFences(rawJsonText);
   let root;
@@ -1068,6 +1253,115 @@ ${dietaryPreferences || '無特別限制，偏向均衡健康台灣外食'}
   return {
     adviceSummary: String(root.adviceSummary || '').trim(),
     recommendations: recs,
-    modelUsed: usedModel
+    modelUsed: usedModel,
+    wasAutoSwitched,
+    switchReason,
+    modelDisplayLabel
+  };
+}
+
+// ============================================================================
+// 5. Fitness / Health Screenshot Sync (Apple Health, Apple Fitness, Garmin)
+// ============================================================================
+
+export async function analyzeFitnessScreenshot({
+  apiKey,
+  modelId,
+  imageBase64,
+  imageDataUrl,
+  mimeType = 'image/jpeg',
+  onStatusUpdate = null
+}) {
+  const prompt = `你是一位專業的穿戴裝置與健康數據辨識專家。請仔細判讀這張來自「Apple 健康（Apple Health）」、「Apple 健身（Apple Fitness / 活動圓環）」或「Garmin Connect」的每日總覽或運動紀錄截圖，並輸出嚴格符合 JSON Schema 的繁體中文結構化資料。
+
+判讀原則：
+1. steps：今日總步數（整數；若畫面未顯示步數請填 0）。
+2. activeKcal：今日「動態能量 / 活動消耗 / Active Calories / Move」熱量（kcal 整數；若僅有運動單項消耗且無當日總活動量，可填入或填 0）。
+3. totalKcal：今日「總消耗熱量 / Total Calories / 靜息＋動態總能量」（kcal 整數；注意區分「動態能量 activeKcal」與「總消耗 totalKcal」，若畫面僅顯示動態能量而沒有總消耗，totalKcal 務必填 0）。
+4. weightKg：若畫面中有顯示體重（kg；若為磅 lb 請乘以 0.453592 換算成 kg），填入數值；未出現則填 0。
+5. workouts：若畫面中有列出「體能訓練 / 運動項目」明細（例如：室內跑步、肌力訓練、室外步行、騎單車等），請逐筆列出名稱（name）、類型（workoutType）、分鐘數（durationMin）與消耗熱量（caloriesKcal）；若畫面無獨立運動清單請回傳空陣列 []。
+6. sourceApp：辨識來源 App 名稱（如「Apple 健身」、「Apple 健康」、「Garmin Connect」或「運動截圖」）。
+7. summary：用一句簡短繁體中文總結辨識到的關鍵數據。`;
+
+  const schema = {
+    type: 'OBJECT',
+    properties: {
+      sourceApp: { type: 'STRING' },
+      summary: { type: 'STRING' },
+      steps: { type: 'INTEGER' },
+      activeKcal: { type: 'INTEGER' },
+      totalKcal: { type: 'INTEGER' },
+      weightKg: { type: 'NUMBER' },
+      workouts: {
+        type: 'ARRAY',
+        items: {
+          type: 'OBJECT',
+          properties: {
+            name: { type: 'STRING' },
+            workoutType: { type: 'STRING' },
+            durationMin: { type: 'INTEGER' },
+            caloriesKcal: { type: 'INTEGER' }
+          },
+          required: ['name', 'workoutType', 'durationMin', 'caloriesKcal']
+        }
+      }
+    },
+    required: ['sourceApp', 'summary', 'steps', 'activeKcal', 'totalKcal', 'weightKg', 'workouts']
+  };
+
+  const requestBody = buildMultimodalRequestBody(prompt, imageBase64, mimeType, schema);
+  const { usedModel, wasAutoSwitched, switchReason, modelDisplayLabel, rawJsonText } =
+    await executeGenerateContentWithRetry({
+      apiKey,
+      initialModelId: modelId,
+      requestBody,
+      onStatusUpdate
+    });
+
+  const cleaned = stripMarkdownCodeFences(rawJsonText);
+  let root;
+  try {
+    root = JSON.parse(cleaned);
+  } catch (err) {
+    throw new GeminiApiError(
+      '運動截圖 AI 解析失敗',
+      `無法解析 JSON：\n${err.message}\n\n模型：${usedModel}\n\n原始內容：\n${cleaned}`
+    );
+  }
+
+  const positiveIntOrNull = (val) => {
+    const n = Math.round(Number(val) || 0);
+    return n > 0 ? n : null;
+  };
+  const weightRaw = Number(root.weightKg) || 0;
+  const weightKg = weightRaw > 20 && weightRaw < 300 ? Math.round(weightRaw * 10) / 10 : null;
+
+  const workouts = Array.isArray(root.workouts)
+    ? root.workouts
+        .map((w) => ({
+          selected: true,
+          name: String(w?.name || '').trim(),
+          workoutType: String(w?.workoutType || '同步運動').trim(),
+          durationMin: Math.max(1, Math.round(Number(w?.durationMin) || 20)),
+          caloriesKcal: Math.max(1, Math.round(Number(w?.caloriesKcal) || 0)),
+          includedInActiveKcal: true
+        }))
+        .filter((w) => w.name && w.caloriesKcal > 0)
+    : [];
+
+  return {
+    sourceApp: String(root.sourceApp || '運動截圖').trim(),
+    summary: String(root.summary || '已完成截圖運動數據辨識').trim(),
+    steps: positiveIntOrNull(root.steps),
+    activeKcal: positiveIntOrNull(root.activeKcal),
+    totalKcal: positiveIntOrNull(root.totalKcal),
+    weightKg,
+    workouts,
+    imageDataUrl,
+    syncSource: 'SCREENSHOT_AI',
+    modelUsed: usedModel,
+    wasAutoSwitched,
+    switchReason,
+    modelDisplayLabel
   };
 }

@@ -12,8 +12,22 @@ export const PRIORITY_MODELS = [
 
 export const FORBIDDEN_LEGACY_PREFIXES = [
   'gemini-1.5',
-  'gemini-2.0-flash-exp',
-  'gemini-2.5-flash'
+  'gemini-2.0',
+  'gemini-2.5'
+];
+
+export const BMR_FORMULA_MODES = [
+  { id: 'AUTO', label: '自動智慧選擇（預設）' },
+  { id: 'MIFFLIN', label: 'Mifflin-St Jeor（身高/體重/年齡/性別）' },
+  { id: 'KATCH_MCARDLE', label: 'Katch-McArdle（370 + 21.6 × LBM）' },
+  { id: 'CUNNINGHAM', label: 'Cunningham（500 + 22 × LBM，適合高肌肉量）' },
+  { id: 'CUSTOM', label: '自訂實測 BMR（如 InBody 實測值）' }
+];
+
+export const DAILY_ACTIVITY_MULTIPLIERS = [
+  { value: 1.15, label: '1.15（久坐辦公，預設・含坐姿與 TEF）' },
+  { value: 1.20, label: '1.20（一般日常活動）' },
+  { value: 1.00, label: '1.00（僅純 BMR，不含日常係數）' }
 ];
 
 export const FOOD_CATEGORIES = [
@@ -51,6 +65,10 @@ export const DEFAULT_PROFILE = {
   gender: 'MALE', // 'MALE' | 'FEMALE'
   bodyFatPercent: null,
   muscleMassKg: null,
+  bmrFormulaMode: 'AUTO', // 'AUTO' | 'MIFFLIN' | 'KATCH_MCARDLE' | 'CUNNINGHAM' | 'CUSTOM'
+  customBmrKcal: null,
+  dailyActivityMultiplier: 1.15, // 1.15 (久坐辦公，預設) | 1.20 (一般日常) | 1.00 (僅純 BMR)
+  bmrFloorEnabled: true, // 不低於 BMR 保護開關（預設開啟）
   targetWeightKg: null,
   targetWeeks: 12,
   dailyWorkoutGoalKcal: 350,
@@ -193,36 +211,126 @@ export function replaceDateKeepingTime(originalTimestamp, newDateIso) {
 // ============================================================================
 
 /**
- * Katch-McArdle when valid bodyFatPercent (> 0 && < 70) is provided:
- *   LBM = weightKg * (1 - bodyFatPercent / 100)
- *   BMR = 370 + 21.6 * LBM
- * Fallback to Mifflin-St Jeor when bodyFatPercent is absent.
+ * Normalizes dailyActivityMultiplier to a safe value (defaults to 1.15).
+ */
+export function getSafeActivityMultiplier(profile) {
+  const raw = profile?.dailyActivityMultiplier;
+  if (raw === null || raw === undefined || raw === '') return 1.15;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return 1.15;
+  return clamp(Math.round(num * 100) / 100, 1.0, 2.0);
+}
+
+/**
+ * Supports 4 BMR formulas + AUTO smart selection:
+ *   1. Mifflin-St Jeor: 10*W + 6.25*H - 5*A + (MALE ? 5 : -161)
+ *   2. Katch-McArdle:   370 + 21.6 * LBM, where LBM = W * (1 - bodyFat% / 100)
+ *   3. Cunningham:      500 + 22 * LBM,   where LBM = W * (1 - bodyFat% / 100)
+ *   4. Custom BMR:      Direct user-measured value (e.g. InBody)
+ * Strictly NEVER substitutes skeletal muscleMassKg for LBM.
  */
 export function calculateBmrDetails(profile) {
   const weightKg = Number(profile.weightKg) || 70;
   const heightCm = Number(profile.heightCm) || 172;
   const age = Number(profile.age) || 30;
-  const bf = profile.bodyFatPercent !== null && profile.bodyFatPercent !== '' && profile.bodyFatPercent !== undefined
-    ? Number(profile.bodyFatPercent)
-    : null;
+  const bf =
+    profile.bodyFatPercent !== null &&
+    profile.bodyFatPercent !== '' &&
+    profile.bodyFatPercent !== undefined
+      ? Number(profile.bodyFatPercent)
+      : null;
+  const hasValidBf = bf !== null && Number.isFinite(bf) && bf > 0 && bf < 70;
+  const lbm = hasValidBf ? weightKg * (1 - bf / 100) : null;
+  const lbmRounded = lbm !== null ? Math.round(lbm * 10) / 10 : null;
 
-  if (bf !== null && Number.isFinite(bf) && bf > 0 && bf < 70) {
-    const lbm = weightKg * (1 - bf / 100);
-    const bmrKcal = Math.max(800, Math.round(370 + 21.6 * lbm));
-    return {
-      bmrKcal,
-      formulaName: 'Katch-McArdle',
-      leanBodyMassKg: Math.round(lbm * 10) / 10
-    };
+  const muscleKg =
+    profile.muscleMassKg !== null &&
+    profile.muscleMassKg !== '' &&
+    profile.muscleMassKg !== undefined
+      ? Number(profile.muscleMassKg)
+      : null;
+  const hasValidMuscle = muscleKg !== null && Number.isFinite(muscleKg) && muscleKg > 0 && weightKg > 0;
+  const skeletalMuscleRatePct = hasValidMuscle
+    ? Math.round((muscleKg / weightKg) * 1000) / 10
+    : null;
+  const highMuscleThresholdPct = profile.gender === 'FEMALE' ? 34 : 42;
+  const isHighMuscleRate =
+    skeletalMuscleRatePct !== null && skeletalMuscleRatePct >= highMuscleThresholdPct;
+
+  const customRaw =
+    profile.customBmrKcal !== null &&
+    profile.customBmrKcal !== '' &&
+    profile.customBmrKcal !== undefined
+      ? Number(profile.customBmrKcal)
+      : null;
+  const hasValidCustom = customRaw !== null && Number.isFinite(customRaw) && customRaw >= 500;
+
+  const requestedMode = String(profile.bmrFormulaMode || 'AUTO').toUpperCase();
+  const calcMifflin = () => {
+    const base = 10 * weightKg + 6.25 * heightCm - 5 * age;
+    const offset = profile.gender === 'FEMALE' ? -161 : 5;
+    return Math.max(800, Math.round(base + offset));
+  };
+
+  let resolvedMode = requestedMode;
+  let fallbackNotice = '';
+
+  if (requestedMode === 'AUTO') {
+    resolvedMode = hasValidBf ? 'KATCH_MCARDLE' : 'MIFFLIN';
+  } else if (requestedMode === 'KATCH_MCARDLE' && !hasValidBf) {
+    resolvedMode = 'MIFFLIN';
+    fallbackNotice = '尚未填寫體脂率，暫以 Mifflin-St Jeor 計算';
+  } else if (requestedMode === 'CUNNINGHAM' && !hasValidBf) {
+    resolvedMode = 'MIFFLIN';
+    fallbackNotice = 'Cunningham 需填寫體脂率以換算除脂體重（LBM），暫以 Mifflin-St Jeor 計算';
+  } else if (requestedMode === 'CUSTOM' && !hasValidCustom) {
+    resolvedMode = hasValidBf ? 'KATCH_MCARDLE' : 'MIFFLIN';
+    fallbackNotice = '尚未填寫自訂實測 BMR，暫以系統公式計算';
   }
 
-  const base = 10 * weightKg + 6.25 * heightCm - 5 * age;
-  const offset = profile.gender === 'FEMALE' ? -161 : 5;
-  const bmrKcal = Math.max(800, Math.round(base + offset));
+  let bmrKcal;
+  let formulaName;
+  let shortLabel;
+  let formulaEquation;
+
+  if (resolvedMode === 'CUSTOM') {
+    bmrKcal = clamp(Math.round(customRaw), 500, 6000);
+    formulaName = '自訂實測';
+    shortLabel = '自訂';
+    formulaEquation = `實測輸入 ${bmrKcal} kcal`;
+  } else if (resolvedMode === 'CUNNINGHAM' && lbm !== null) {
+    bmrKcal = Math.max(800, Math.round(500 + 22 * lbm));
+    formulaName = 'Cunningham';
+    shortLabel = 'CUN';
+    formulaEquation = `500 + 22 × LBM ${lbmRounded} kg`;
+  } else if (resolvedMode === 'KATCH_MCARDLE' && lbm !== null) {
+    bmrKcal = Math.max(800, Math.round(370 + 21.6 * lbm));
+    formulaName = 'Katch-McArdle';
+    shortLabel = 'KM';
+    formulaEquation = `370 + 21.6 × LBM ${lbmRounded} kg`;
+  } else {
+    bmrKcal = calcMifflin();
+    formulaName = 'Mifflin-St Jeor';
+    shortLabel = 'MSJ';
+    formulaEquation = `10×${formatOneDecimal(weightKg)} + 6.25×${formatOneDecimal(heightCm)} − 5×${age} ${profile.gender === 'FEMALE' ? '− 161' : '+ 5'}`;
+  }
+
+  const shouldSuggestCunningham =
+    isHighMuscleRate && resolvedMode !== 'CUNNINGHAM' && resolvedMode !== 'CUSTOM';
+
   return {
     bmrKcal,
-    formulaName: 'Mifflin-St Jeor',
-    leanBodyMassKg: null
+    requestedMode,
+    resolvedMode,
+    formulaName,
+    shortLabel,
+    formulaEquation,
+    leanBodyMassKg: lbmRounded,
+    skeletalMuscleRatePct,
+    highMuscleThresholdPct,
+    isHighMuscleRate,
+    shouldSuggestCunningham,
+    fallbackNotice
   };
 }
 
@@ -236,6 +344,7 @@ export function calculateWeightGoalPlan(profile) {
 
   const currentW = Number(profile.weightKg) || 70;
   const { bmrKcal } = calculateBmrDetails(profile);
+  const activityMult = getSafeActivityMultiplier(profile);
   const kgToChange = currentW - targetW; // positive = weight loss, negative = gain
   const safeWeeks = clamp(Math.round(Number(profile.targetWeeks) || 12), 1, 200);
   const workoutGoal = clamp(Math.round(Number(profile.dailyWorkoutGoalKcal) || 350), 0, 3000);
@@ -243,7 +352,7 @@ export function calculateWeightGoalPlan(profile) {
 
   const totalDeficitKcal = Math.round(kgToChange * 7700);
   const requiredDailyDeficit = Math.round(totalDeficitKcal / (safeWeeks * 7));
-  const estimatedDailyTdeeWithWorkoutGoal = bmrKcal + workoutGoal;
+  const estimatedDailyTdeeWithWorkoutGoal = Math.round(bmrKcal * activityMult) + workoutGoal;
   const recommendedDailyIntakeKcal = estimatedDailyTdeeWithWorkoutGoal - requiredDailyDeficit;
   const isBelowBmrWarning = kgToChange > 0.05 && recommendedDailyIntakeKcal < bmrKcal;
 
@@ -273,6 +382,7 @@ export function calculateWeightGoalPlan(profile) {
     estimatedDailyTdeeWithWorkoutGoal,
     recommendedDailyIntakeKcal,
     bmrKcal,
+    activityMultiplier: activityMult,
     isBelowBmrWarning,
     plannedTargetDateIso,
     projectedWeeksWithCurrentAdjustment,
@@ -295,12 +405,77 @@ export function calculateMetCatchUpOptions(gapKcal, weightKg) {
   ];
 }
 
-export function calculateCalorieBudget(profile, entries = [], workoutLogs = [], manualWorkoutDayOverride = null) {
+export function calculateCalorieBudget(
+  profile,
+  entries = [],
+  workoutLogs = [],
+  manualWorkoutDayOverride = null,
+  dailyActivity = null
+) {
   const bmrDetails = calculateBmrDetails(profile);
   const bmr = bmrDetails.bmrKcal;
-  const active = Math.max(0, workoutLogs.reduce((sum, w) => sum + (Number(w.caloriesKcal) || 0), 0));
+  const activityMult = getSafeActivityMultiplier(profile);
+  const baseDailyBurn = Math.round(bmr * activityMult);
+
+  // Synced daily activity (steps / activeKcal / totalKcal) with anti-double-counting
+  const syncedSteps = Math.max(0, Math.round(Number(dailyActivity?.steps) || 0));
+  const syncedActiveKcal =
+    dailyActivity?.syncedActiveKcal !== null &&
+    dailyActivity?.syncedActiveKcal !== undefined &&
+    dailyActivity?.syncedActiveKcal !== '' &&
+    Number(dailyActivity.syncedActiveKcal) > 0
+      ? Math.round(Number(dailyActivity.syncedActiveKcal))
+      : null;
+  const syncedTotalKcal =
+    dailyActivity?.totalKcal !== null &&
+    dailyActivity?.totalKcal !== undefined &&
+    dailyActivity?.totalKcal !== '' &&
+    Number(dailyActivity.totalKcal) > 0
+      ? Math.round(Number(dailyActivity.totalKcal))
+      : null;
+
+  // Rule: When both activeKcal and steps exist, prioritize activeKcal (never double-count steps)
+  let syncedActivityBurn = 0;
+  let syncedActivitySource = 'NONE'; // 'ACTIVE_KCAL' | 'STEPS' | 'NONE'
+  if (syncedActiveKcal !== null && syncedActiveKcal > 0) {
+    syncedActivityBurn = syncedActiveKcal;
+    syncedActivitySource = 'ACTIVE_KCAL';
+  } else if (syncedSteps > 0) {
+    syncedActivityBurn = Math.round(syncedSteps * 0.04);
+    syncedActivitySource = 'STEPS';
+  }
+
+  // Rule: Workouts marked includedInActiveKcal=true are display/trigger-only; only manual workouts add to TDEE
+  const manualWorkoutKcal = Math.max(
+    0,
+    workoutLogs
+      .filter((w) => !w.includedInActiveKcal)
+      .reduce((sum, w) => sum + (Number(w.caloriesKcal) || 0), 0)
+  );
+  const includedWorkoutKcal = Math.max(
+    0,
+    workoutLogs
+      .filter((w) => Boolean(w.includedInActiveKcal))
+      .reduce((sum, w) => sum + (Number(w.caloriesKcal) || 0), 0)
+  );
+
+  const active = syncedActivityBurn + manualWorkoutKcal;
+
+  // Watch totalKcal override mode: only when totalKcal >= BMR AND user opted in
+  const canUseTotalKcalOverride = syncedTotalKcal !== null && syncedTotalKcal >= bmr;
+  const isUsingTotalKcalOverride =
+    Boolean(dailyActivity?.useTotalKcalOverride) && canUseTotalKcalOverride;
+
+  const tdeeCalories = isUsingTotalKcalOverride
+    ? syncedTotalKcal + manualWorkoutKcal
+    : baseDailyBurn + syncedActivityBurn + manualWorkoutKcal;
+
   const adjustment = Number(profile.dailyAdjustmentKcal) || 0;
-  const targetCalories = Math.max(1000, bmr + active + adjustment);
+  const rawTargetCalories = tdeeCalories + adjustment;
+  const bmrFloorEnabled =
+    profile.bmrFloorEnabled !== undefined ? Boolean(profile.bmrFloorEnabled) : true;
+  const isBmrFloorApplied = bmrFloorEnabled && rawTargetCalories < bmr;
+  const targetCalories = isBmrFloorApplied ? bmr : Math.max(800, rawTargetCalories);
 
   const threshold = clamp(Number(profile.workoutDayThresholdKcal) || 250, 50, 2000);
   const isAutoWorkoutDay = workoutLogs.length > 0 || active >= threshold;
@@ -338,17 +513,66 @@ export function calculateCalorieBudget(profile, entries = [], workoutLogs = [], 
   const workoutGoalKcal = Math.max(50, Number(profile.dailyWorkoutGoalKcal) || 350);
   const exerciseGapKcal = Math.max(0, workoutGoalKcal - active);
 
-  const adjText = adjustment >= 0 ? `+${adjustment}` : `${adjustment}`;
-  const bmrTag = bmrDetails.leanBodyMassKg !== null
-    ? `BMR ${bmr} (${bmrDetails.formulaName}, LBM ${bmrDetails.leanBodyMassKg}kg)`
-    : `BMR ${bmr} (${bmrDetails.formulaName})`;
+  // Transparent formula breakdown
+  const adjSegment =
+    adjustment < 0
+      ? ` − 赤字 ${Math.abs(adjustment)}`
+      : adjustment > 0
+        ? ` + 盈餘 ${adjustment}`
+        : '';
+
+  let formulaCore;
+  if (isUsingTotalKcalOverride) {
+    const extraPart = manualWorkoutKcal > 0 ? ` + 手動運動 ${manualWorkoutKcal}` : '';
+    formulaCore = `手錶總消耗 ${syncedTotalKcal}${extraPart}${adjSegment}`;
+  } else {
+    const multText = activityMult.toFixed(2);
+    let activitySegment = '';
+    if (syncedActivityBurn > 0 && manualWorkoutKcal > 0) {
+      const srcTag = syncedActivitySource === 'STEPS' ? '(步數)' : '';
+      activitySegment = ` + 活動 ${syncedActivityBurn}${srcTag} + 手動運動 ${manualWorkoutKcal}`;
+    } else if (syncedActivityBurn > 0) {
+      const srcTag = syncedActivitySource === 'STEPS' ? '(步數)' : '';
+      activitySegment = ` + 活動 ${syncedActivityBurn}${srcTag}`;
+    } else if (manualWorkoutKcal > 0) {
+      activitySegment = ` + 活動 ${manualWorkoutKcal}`;
+    } else {
+      activitySegment = ` + 活動 0`;
+    }
+    formulaCore = `BMR ${bmr} × ${multText}${activitySegment}${adjSegment}`;
+  }
+
+  const formulaBreakdown = isBmrFloorApplied
+    ? `${formulaCore} = ${rawTargetCalories} → BMR 保底 ${targetCalories} kcal`
+    : `${formulaCore} = 今日預算 ${targetCalories} kcal`;
+
+  const bmrFloorNote = isBmrFloorApplied
+    ? `🛡️ 已啟用不低於 BMR 保底保護（原算式 ${rawTargetCalories} kcal 低於 BMR ${bmr} kcal），建議改由增加運動量來補足赤字。`
+    : '';
 
   return {
     bmrCalories: bmr,
     bmrFormulaName: bmrDetails.formulaName,
+    bmrShortLabel: bmrDetails.shortLabel,
     leanBodyMassKg: bmrDetails.leanBodyMassKg,
+    skeletalMuscleRatePct: bmrDetails.skeletalMuscleRatePct,
+    activityMultiplier: activityMult,
+    baseDailyBurn,
+    syncedSteps,
+    syncedActiveKcal,
+    syncedTotalKcal,
+    syncedActivityBurn,
+    syncedActivitySource,
+    manualWorkoutKcal,
+    includedWorkoutKcal,
+    isUsingTotalKcalOverride,
+    tdeeCalories,
     activeCalories: active,
     adjustmentCalories: adjustment,
+    rawTargetCalories,
+    bmrFloorEnabled,
+    isBmrFloorApplied,
+    bmrFloorNote,
     targetCalories,
     consumedCalories,
     remainingCalories: targetCalories - consumedCalories,
@@ -363,6 +587,6 @@ export function calculateCalorieBudget(profile, entries = [], workoutLogs = [], 
     isWorkoutDayManuallyOverridden: manualWorkoutDayOverride !== null && manualWorkoutDayOverride !== undefined,
     workoutGoalKcal,
     exerciseGapKcal,
-    formulaBreakdown: `目標 ${targetCalories} = ${bmrTag} + 運動 ${active} ${adjText}`
+    formulaBreakdown
   };
 }

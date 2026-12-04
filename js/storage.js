@@ -81,7 +81,12 @@ class VitaStore {
 
   saveProfile(profile) {
     this.data.profile = { ...DEFAULT_PROFILE, ...profile };
-    this._save();
+    const todayIso = getTodayIso();
+    if (this.data.dailySnapshots[todayIso]) {
+      this.syncDailySnapshot(todayIso);
+    } else {
+      this._save();
+    }
   }
 
   getApiKey() {
@@ -114,9 +119,10 @@ class VitaStore {
     const workouts = this.getWorkoutLogsByDate(dateIso);
     const existing = this.data.dailySnapshots[dateIso] || {};
     const override = existing.workoutDayOverride !== undefined ? existing.workoutDayOverride : null;
-    const budget = calculateCalorieBudget(profile, entries, workouts, override);
+    const budget = calculateCalorieBudget(profile, entries, workouts, override, existing);
 
     this.data.dailySnapshots[dateIso] = {
+      ...existing,
       dateKey: dateIso,
       activeKcal: budget.activeCalories,
       targetKcal: budget.targetCalories,
@@ -127,6 +133,45 @@ class VitaStore {
     };
     this._save();
     return this.data.dailySnapshots[dateIso];
+  }
+
+  saveDailyActivity(dateIso, activity = {}) {
+    const existing = this.data.dailySnapshots[dateIso] || { dateKey: dateIso };
+    const cleanNumOrNull = (val, allowDecimal = false) => {
+      if (val === null || val === undefined || val === '') return null;
+      const n = Number(val);
+      if (!Number.isFinite(n) || n <= 0) return null;
+      return allowDecimal ? Math.round(n * 10) / 10 : Math.round(n);
+    };
+
+    this.data.dailySnapshots[dateIso] = {
+      ...existing,
+      dateKey: dateIso,
+      steps: cleanNumOrNull(activity.steps, false),
+      syncedActiveKcal: cleanNumOrNull(activity.syncedActiveKcal ?? activity.activeKcal, false),
+      totalKcal: cleanNumOrNull(activity.totalKcal, false),
+      useTotalKcalOverride: Boolean(activity.useTotalKcalOverride),
+      syncedWeightKg: cleanNumOrNull(activity.syncedWeightKg ?? activity.weightKg, true),
+      syncSource: String(activity.syncSource || existing.syncSource || 'SYNC').trim(),
+      syncedAt: Date.now()
+    };
+    return this.syncDailySnapshot(dateIso);
+  }
+
+  clearDailyActivity(dateIso) {
+    const existing = this.data.dailySnapshots[dateIso];
+    if (!existing) return null;
+    this.data.dailySnapshots[dateIso] = {
+      ...existing,
+      steps: null,
+      syncedActiveKcal: null,
+      totalKcal: null,
+      useTotalKcalOverride: false,
+      syncedWeightKg: null,
+      syncSource: null,
+      syncedAt: null
+    };
+    return this.syncDailySnapshot(dateIso);
   }
 
   setWorkoutDayOverride(dateIso, overrideValue) {
@@ -261,6 +306,7 @@ class VitaStore {
       durationMin: Math.max(1, Math.round(Number(workout.durationMin) || 1)),
       caloriesKcal: Math.max(1, Math.round(Number(workout.caloriesKcal) || 1)),
       source: workout.source || 'MANUAL',
+      includedInActiveKcal: Boolean(workout.includedInActiveKcal),
       timestamp: workout.timestamp || Date.now()
     };
     this.data.workoutLogs.push(clean);
@@ -444,7 +490,8 @@ class VitaStore {
         profile,
         entries,
         workouts,
-        snap?.workoutDayOverride ?? null
+        snap?.workoutDayOverride ?? null,
+        snap
       );
       const targetCalories = snap?.targetKcal || budget.targetCalories;
       const waterGoalMl = snap?.waterGoalMl || profile.dailyWaterGoalMl || 2500;
@@ -461,6 +508,7 @@ class VitaStore {
         waterMl,
         waterGoalMl,
         activeKcal: budget.activeCalories,
+        steps: budget.syncedSteps,
         entryCount: entries.length,
         workoutCount: workouts.length,
         foodSummary

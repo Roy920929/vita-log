@@ -539,7 +539,18 @@ button {
   margin-top: 10px;
   font-size: 11.5px;
   color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.bmr-floor-note {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  font-size: 11.5px;
   line-height: 1.4;
+  background: var(--warning-soft);
+  border: 1px solid rgba(251, 146, 60, 0.35);
+  color: #ffedd5;
 }
 
 .macros-grid {
@@ -757,6 +768,112 @@ button {
   font-size: 11.5px;
   color: var(--primary-bright);
   font-weight: 600;
+}
+
+/* Dual-Track Sync Bar, Synced Stats Pill & Shortcut Setup Guide */
+.sync-action-row {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.sync-action-row .btn {
+  padding: 9px 8px;
+  font-size: 12.5px;
+  text-align: center;
+  line-height: 1.25;
+}
+
+.synced-stats-box {
+  margin-top: 9px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: rgba(16, 185, 129, 0.09);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.synced-stats-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.synced-stats-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.guide-accordion {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.guide-summary {
+  padding: 11px 13px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--primary-bright);
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.guide-summary::-webkit-details-marker {
+  display: none;
+}
+
+.guide-summary::after {
+  content: "▾";
+  font-size: 14px;
+  transition: transform 0.18s ease;
+}
+
+.guide-accordion[open] .guide-summary::after {
+  transform: rotate(180deg);
+}
+
+.guide-content {
+  padding: 0 13px 13px;
+  border-top: 1px solid var(--border);
+}
+
+.guide-steps {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.guide-code {
+  margin: 6px 0;
+  padding: 8px 10px;
+  background: #060a08;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--primary-bright);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* ==========================================================================
