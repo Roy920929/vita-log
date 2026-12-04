@@ -1,0 +1,26 @@
+{
+  "name": "VITA log — 個人飲食與運動代謝日誌",
+  "short_name": "VITA log",
+  "description": "專為 iPhone Safari 最佳化的純前端離線優先個人飲食、喝水與運動代謝日誌 PWA",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0A0F0D",
+  "theme_color": "#0B1713",
+  "lang": "zh-Hant",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
