@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vita-log-pwa-v2';
+const CACHE_NAME = 'vita-log-pwa-v2.1';
 
 const APP_SHELL_ASSETS = [
   './',

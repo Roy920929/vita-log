@@ -3,6 +3,7 @@
 // ============================================================================
 
 import {
+  APP_VERSION,
   BMR_FORMULA_MODES,
   DAILY_ACTIVITY_MULTIPLIERS,
   DEFAULT_MODEL_ID,
@@ -266,6 +267,11 @@ export function openSettingsModal({ onSaved }) {
           <label for="set-pref">下一餐推薦參考偏好</label>
           <textarea id="set-pref" rows="2">${escapeHtml(profile.dietaryPreferences || '')}</textarea>
         </div>
+      </div>
+
+      <!-- App Version Info -->
+      <div class="field-hint" style="text-align:center;padding-top:2px;">
+        VITA log 網頁版（iOS PWA）目前版本：<strong>${escapeHtml(APP_VERSION)}</strong>
       </div>
     `,
     footerHtml: `

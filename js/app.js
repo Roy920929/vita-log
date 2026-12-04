@@ -3,6 +3,7 @@
 // ============================================================================
 
 import {
+  APP_VERSION,
   MEAL_TYPES,
   calculateCalorieBudget,
   calculateMetCatchUpOptions,
@@ -1037,6 +1038,8 @@ function registerServiceWorker() {
 // ============================================================================
 
 function boot() {
+  const versionBadge = document.getElementById('app-version-badge');
+  if (versionBadge) versionBadge.textContent = APP_VERSION;
   wireHeaderButtons();
   wireFileInputs();
   wireOfflineIndicator();
