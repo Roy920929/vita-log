@@ -6,11 +6,15 @@ import {
   DEFAULT_MODEL_ID,
   DEFAULT_PROFILE,
   FOOD_CATEGORIES,
+  calculateBmrDetails,
   calculateCalorieBudget,
+  calculateEmpiricalTdee14d,
   formatOneDecimal,
+  getSafeActivityMultiplier,
   getTodayIso,
   normalizeMealType,
-  sanitizeModelId
+  sanitizeModelId,
+  shiftDateIso
 } from './models.js';
 
 const STORAGE_KEY = 'vita_log_pwa_store_v1';
@@ -30,7 +34,8 @@ function createEmptyStore() {
     workoutLogs: [],
     quickFoods: [],
     calibrations: [],
-    dailySnapshots: {}
+    dailySnapshots: {},
+    weightLogs: []
   };
 }
 
@@ -56,7 +61,8 @@ class VitaStore {
         calibrations: Array.isArray(parsed.calibrations) ? parsed.calibrations : [],
         dailySnapshots: parsed.dailySnapshots && typeof parsed.dailySnapshots === 'object'
           ? parsed.dailySnapshots
-          : {}
+          : {},
+        weightLogs: Array.isArray(parsed.weightLogs) ? parsed.weightLogs : []
       };
     } catch (err) {
       console.error('Failed to parse localStorage store, resetting:', err);
@@ -80,13 +86,123 @@ class VitaStore {
   }
 
   saveProfile(profile) {
+    const prevWeight = Number(this.data.profile?.weightKg) || null;
     this.data.profile = { ...DEFAULT_PROFILE, ...profile };
+    const nextWeight = Number(this.data.profile.weightKg);
     const todayIso = getTodayIso();
+    if (
+      Number.isFinite(nextWeight) &&
+      nextWeight > 20 &&
+      nextWeight < 300 &&
+      (prevWeight !== nextWeight || !this._hasWeightOnDate(todayIso))
+    ) {
+      this._upsertWeightRecord(todayIso, Math.round(nextWeight * 10) / 10);
+    }
     if (this.data.dailySnapshots[todayIso]) {
       this.syncDailySnapshot(todayIso);
     } else {
       this._save();
     }
+  }
+
+  _hasWeightOnDate(dateIso) {
+    if (this.data.dailySnapshots[dateIso]?.syncedWeightKg) return true;
+    return (this.data.weightLogs || []).some((w) => w.dateKey === dateIso);
+  }
+
+  _upsertWeightRecord(dateIso, weightKg) {
+    if (!Array.isArray(this.data.weightLogs)) this.data.weightLogs = [];
+    const idx = this.data.weightLogs.findIndex((w) => w.dateKey === dateIso);
+    const entry = {
+      id: idx >= 0 ? this.data.weightLogs[idx].id : generateId(),
+      dateKey: dateIso,
+      weightKg: Math.round(Number(weightKg) * 10) / 10,
+      timestamp: Date.now()
+    };
+    if (idx >= 0) {
+      this.data.weightLogs[idx] = entry;
+    } else {
+      this.data.weightLogs.push(entry);
+    }
+    return entry;
+  }
+
+  recordWeightLog(dateIso, weightKg, { updateProfile = true } = {}) {
+    const num = Number(weightKg);
+    if (!Number.isFinite(num) || num <= 20 || num >= 300) return null;
+    const rounded = Math.round(num * 10) / 10;
+    const rec = this._upsertWeightRecord(dateIso, rounded);
+    const existing = this.data.dailySnapshots[dateIso] || { dateKey: dateIso };
+    this.data.dailySnapshots[dateIso] = {
+      ...existing,
+      dateKey: dateIso,
+      syncedWeightKg: rounded
+    };
+    if (updateProfile && dateIso >= getTodayIso()) {
+      this.data.profile = { ...DEFAULT_PROFILE, ...this.data.profile, weightKg: rounded };
+    }
+    this.syncDailySnapshot(dateIso);
+    return rec;
+  }
+
+  getEmpiricalTdeeCalibration14d() {
+    const todayIso = getTodayIso();
+    const startIso = shiftDateIso(todayIso, -13);
+    const profile = this.getProfile();
+    const fallbackFormulaTdee = Math.round(
+      calculateBmrDetails(profile).bmrKcal * getSafeActivityMultiplier(profile)
+    );
+
+    const dailyIntakes = [];
+    const weightByDate = new Map();
+
+    // Collect weights from weightLogs and dailySnapshots within [startIso, todayIso]
+    (this.data.weightLogs || []).forEach((w) => {
+      if (w.dateKey >= startIso && w.dateKey <= todayIso && Number(w.weightKg) > 20 && Number(w.weightKg) < 300) {
+        weightByDate.set(w.dateKey, Math.round(Number(w.weightKg) * 10) / 10);
+      }
+    });
+    Object.entries(this.data.dailySnapshots || {}).forEach(([dateKey, snap]) => {
+      if (dateKey >= startIso && dateKey <= todayIso && Number(snap?.syncedWeightKg) > 20 && Number(snap?.syncedWeightKg) < 300) {
+        if (!weightByDate.has(dateKey)) {
+          weightByDate.set(dateKey, Math.round(Number(snap.syncedWeightKg) * 10) / 10);
+        }
+      }
+    });
+
+    // Collect daily intakes across the 14-day window
+    for (let offset = -13; offset <= 0; offset++) {
+      const dateKey = shiftDateIso(todayIso, offset);
+      const entries = this.getFoodEntriesByDate(dateKey);
+      const calories = entries.reduce((sum, e) => sum + (Number(e.calories) || 0), 0);
+      if (calories > 0) {
+        const workouts = this.getWorkoutLogsByDate(dateKey);
+        const snap = this.getDailySnapshot(dateKey);
+        const budget = calculateCalorieBudget(
+          profile,
+          entries,
+          workouts,
+          snap?.workoutDayOverride ?? null,
+          snap
+        );
+        dailyIntakes.push({
+          dateKey,
+          calories,
+          formulaTdee: budget.tdeeCalories
+        });
+      }
+    }
+
+    const weightRecords = Array.from(weightByDate.entries()).map(([dateKey, weightKg]) => ({
+      dateKey,
+      weightKg
+    }));
+
+    return calculateEmpiricalTdee14d({
+      dailyIntakes,
+      weightRecords,
+      fallbackFormulaTdee
+    });
   }
 
   getApiKey() {
@@ -144,14 +260,19 @@ class VitaStore {
       return allowDecimal ? Math.round(n * 10) / 10 : Math.round(n);
     };
 
+    const syncedWeightKg = cleanNumOrNull(activity.syncedWeightKg ?? activity.weightKg, true);
+    if (syncedWeightKg !== null) {
+      this._upsertWeightRecord(dateIso, syncedWeightKg);
+    }
+
     this.data.dailySnapshots[dateIso] = {
       ...existing,
       dateKey: dateIso,
       steps: cleanNumOrNull(activity.steps, false),
       syncedActiveKcal: cleanNumOrNull(activity.syncedActiveKcal ?? activity.activeKcal, false),
       totalKcal: cleanNumOrNull(activity.totalKcal, false),
-      useTotalKcalOverride: Boolean(activity.useTotalKcalOverride),
-      syncedWeightKg: cleanNumOrNull(activity.syncedWeightKg ?? activity.weightKg, true),
+      useTotalKcalOverride: false,
+      syncedWeightKg,
       syncSource: String(activity.syncSource || existing.syncSource || 'SYNC').trim(),
       syncedAt: Date.now()
     };
@@ -501,6 +622,7 @@ class VitaStore {
         dateKey,
         consumedCalories: budget.consumedCalories,
         targetCalories,
+        tdeeCalories: budget.tdeeCalories,
         calorieDiff: budget.consumedCalories - targetCalories,
         proteinGrams: budget.consumedProteinG,
         fatGrams: budget.consumedFatG,
@@ -509,6 +631,8 @@ class VitaStore {
         waterGoalMl,
         activeKcal: budget.activeCalories,
         steps: budget.syncedSteps,
+        totalKcal: snap?.totalKcal || null,
+        syncedWeightKg: snap?.syncedWeightKg || null,
         entryCount: entries.length,
         workoutCount: workouts.length,
         foodSummary
@@ -573,7 +697,8 @@ class VitaStore {
       workoutLogs: this.data.workoutLogs,
       quickFoods: this.data.quickFoods,
       calibrations: this.data.calibrations,
-      dailySnapshots: this.data.dailySnapshots
+      dailySnapshots: this.data.dailySnapshots,
+      weightLogs: this.data.weightLogs || []
     };
     return JSON.stringify(payload, null, 2);
   }
@@ -607,7 +732,8 @@ class VitaStore {
       calibrations: Array.isArray(parsed.calibrations) ? parsed.calibrations : [],
       dailySnapshots: parsed.dailySnapshots && typeof parsed.dailySnapshots === 'object'
         ? parsed.dailySnapshots
-        : {}
+        : {},
+      weightLogs: Array.isArray(parsed.weightLogs) ? parsed.weightLogs : []
     };
     this._save();
 

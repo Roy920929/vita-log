@@ -3,8 +3,8 @@
 // ============================================================================
 
 import {
-  calculateBmrDetails,
   calculateCalorieBudget,
+  calculateStepsKcal,
   formatOneDecimal,
   getTodayIso,
   replaceDateKeepingTime
@@ -161,7 +161,7 @@ export function parseShortcutSyncText(rawText) {
   return result;
 }
 
-function renderShortcutGuideAccordion(defaultOpen = false) {
+export function renderShortcutGuideAccordion(defaultOpen = false) {
   return `
     <details class="guide-accordion" ${defaultOpen ? 'open' : ''}>
       <summary class="guide-summary">📱 iPhone 捷徑 1 分鐘設定步驟（點此展開）</summary>
@@ -203,7 +203,6 @@ function renderShortcutGuideAccordion(defaultOpen = false) {
 export function openSyncConfirmModal({ syncData, targetDateIso, onSaved }) {
   const dateIso = targetDateIso || getTodayIso();
   const profile = store.getProfile();
-  const bmrDetails = calculateBmrDetails(profile);
   const existingEntries = store.getFoodEntriesByDate(dateIso);
   const existingWorkouts = store.getWorkoutLogsByDate(dateIso);
   const existingSnap = store.getDailySnapshot(dateIso);
@@ -274,13 +273,9 @@ export function openSyncConfirmModal({ syncData, targetDateIso, onSaved }) {
             </div>
           </div>
 
-          <div id="sync-total-override-wrap" class="hidden" style="padding-top:4px;">
-            <label class="checkbox-row">
-              <input type="checkbox" id="sync-use-total" ${syncData.useTotalKcalOverride ? 'checked' : ''}>
-              <span>改以手錶總消耗（totalKcal）覆蓋計算今日 TDEE</span>
-            </label>
-            <div class="field-hint" style="margin-top:4px;padding-left:29px;">
-              預設不勾選（採 <code>BMR × 係數 + activeKcal</code>，避免白天未滿 24 小時拉低預算）；若接近一天結束且手錶總消耗完整再勾選。
+          <div id="sync-total-note-wrap" class="hidden" style="padding-top:4px;">
+            <div class="field-hint">
+              ℹ️ 手錶總消耗（totalKcal）將保存供「報表與趨勢」歷史已結束日期對照；當日預算一律以 <code>(BMR × 靜態係數) + 今日活動消耗</code> 計算，避免白天未滿 24 小時拉低預算。
             </div>
           </div>
 
@@ -361,9 +356,6 @@ export function openSyncConfirmModal({ syncData, targetDateIso, onSaved }) {
             ? Math.round(weightVal * 10) / 10
             : null;
 
-        const useTotalCheckbox = sheet.querySelector('#sync-use-total');
-        const canOverride = totalKcal !== null && totalKcal >= bmrDetails.bmrKcal;
-        const useTotalKcalOverride = canOverride && Boolean(useTotalCheckbox?.checked);
         const shouldUpdateWeight =
           weightKg !== null && Boolean(sheet.querySelector('#sync-update-weight')?.checked);
 
@@ -393,8 +385,6 @@ export function openSyncConfirmModal({ syncData, targetDateIso, onSaved }) {
           steps,
           activeKcal,
           totalKcal,
-          canOverride,
-          useTotalKcalOverride,
           weightKg,
           shouldUpdateWeight,
           draftWorkouts
@@ -404,14 +394,9 @@ export function openSyncConfirmModal({ syncData, targetDateIso, onSaved }) {
       const updateLivePreview = () => {
         const d = readDraftValues();
 
-        // Show/hide totalKcal override checkbox (ONLY when totalKcal >= BMR)
-        const totalWrap = sheet.querySelector('#sync-total-override-wrap');
-        if (totalWrap) {
-          totalWrap.classList.toggle('hidden', !d.canOverride);
-          if (!d.canOverride) {
-            const cb = sheet.querySelector('#sync-use-total');
-            if (cb) cb.checked = false;
-          }
+        const totalNoteWrap = sheet.querySelector('#sync-total-note-wrap');
+        if (totalNoteWrap) {
+          totalNoteWrap.classList.toggle('hidden', d.totalKcal === null);
         }
 
         // Show/hide profile weight update checkbox
@@ -438,23 +423,20 @@ export function openSyncConfirmModal({ syncData, targetDateIso, onSaved }) {
             steps: d.steps,
             syncedActiveKcal: d.activeKcal,
             totalKcal: d.totalKcal,
-            useTotalKcalOverride: d.useTotalKcalOverride
+            useTotalKcalOverride: false
           }
         );
 
         const rulesNotes = [];
         if (d.activeKcal && d.steps) {
           rulesNotes.push(
-            `✅ 防重複規則：同時有活動消耗 (${d.activeKcal} kcal) 與步數 (${d.steps.toLocaleString()} 步)，TDEE 以活動消耗為主，不重複加總步數熱量。`
+            `✅ 防重複規則：同時有活動消耗 (${d.activeKcal} kcal) 與步數 (${d.steps.toLocaleString()} 步)，TDEE 僅採活動消耗，不重複疊加步數熱量。`
           );
         } else if (d.steps && !d.activeKcal) {
+          const effWeight = Number(previewProfile.weightKg) || 70;
+          const stepsKcal = calculateStepsKcal(d.steps, effWeight);
           rulesNotes.push(
-            `👣 步數換算活動消耗：${d.steps.toLocaleString()} × 0.04 = ${Math.round(d.steps * 0.04)} kcal。`
-          );
-        }
-        if (d.totalKcal && !d.canOverride) {
-          rulesNotes.push(
-            `🛡️ 辨識到 totalKcal (${d.totalKcal}) 小於 BMR (${bmrDetails.bmrKcal})，判定為白天未滿 24 小時數據，已自動忽略覆蓋以防預算偏低。`
+            `👣 步數依體重換算活動消耗：${d.steps.toLocaleString()} × ${formatOneDecimal(effWeight)}kg × 0.0005 = ${stepsKcal} kcal。`
           );
         }
 
@@ -475,7 +457,6 @@ export function openSyncConfirmModal({ syncData, targetDateIso, onSaved }) {
         '#sync-active',
         '#sync-total',
         '#sync-weight',
-        '#sync-use-total',
         '#sync-update-weight'
       ].forEach((sel) => {
         sheet.querySelector(sel)?.addEventListener('input', updateLivePreview);
@@ -508,7 +489,7 @@ export function openSyncConfirmModal({ syncData, targetDateIso, onSaved }) {
           steps: d.steps,
           syncedActiveKcal: d.activeKcal,
           totalKcal: d.totalKcal,
-          useTotalKcalOverride: d.useTotalKcalOverride,
+          useTotalKcalOverride: false,
           syncedWeightKg: d.weightKg,
           syncSource: syncData.syncSource || 'SYNC'
         });

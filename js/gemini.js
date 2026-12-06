@@ -1153,25 +1153,25 @@ export async function recommendNextMeal({
     ? todayEntries.map((e) => `${e.name}(${e.calories}kcal)`).join('、')
     : '今日尚未記錄任何餐點';
 
-  const prompt = `你是一位非常了解台灣在地外食、便利商店（7-11、全家）、自助餐與簡易備餐的營養師。
-請根據使用者今日剩餘熱量與三大營養素缺口，搭配其個人飲食偏好，規劃「3 組」具體、在台灣立即買得到或容易準備的下一餐推薦！
+  const prompt = `你是一位非常了解台灣便利商店（7-11、全家）、外食與居家簡易備餐的臨床營養師。
+請根據使用者當下剩餘熱量與 P/F/C 三大營養素缺口，搭配其個人飲食偏好，規劃「3 組」具體、在台灣超商立即買得到或居家 5 分鐘可準備的缺口補齊組合！
 
-【今日營養狀態】
+【今日營養缺口狀態】
 - 今日目標總熱量：${budget.targetCalories} kcal
 - 已攝取熱量：${budget.consumedCalories} kcal
-- 剩餘熱量預算：${budget.remainingCalories} kcal（若為負數，請提供極輕量/低卡補救方案）
+- 剩餘熱量預算：${budget.remainingCalories} kcal（若為負數，請提供極輕量低卡／純補蛋白方案）
 - 蛋白質缺口：${remainP} g（已吃 ${Math.round(budget.consumedProteinG)} / 目標 ${budget.targetProteinG} g）
 - 脂肪缺口：${remainF} g（已吃 ${Math.round(budget.consumedFatG)} / 目標 ${budget.targetFatG} g）
 - 碳水缺口：${remainC} g（已吃 ${Math.round(budget.consumedCarbsG)} / 目標 ${budget.targetCarbsG} g）
 - 今日已吃餐點：${eatenList}
 
 【使用者飲食偏好】
-${dietaryPreferences || '無特別限制，偏向均衡健康台灣外食'}
+${dietaryPreferences || '無特別限制，偏向均衡健康台灣超商與居家簡易備餐'}
 
 【輸出要求】
-1. 必須剛好提供 3 組不同管道或風格的具體台灣餐點組合（例如：一組超商 7-11/全家搭配、一組自助餐/健康餐盒/麵攤外食搭配、一組簡易自煮或另一種外食選擇）。
+1. 提供 3 組不同管道的補齊組合（例如：第 1 組台灣 7-11／全家超商立買組合、第 2 組居家簡易備餐組合、第 3 組台灣健康外食／自助餐組合），優先精準貼合剩餘熱量與蛋白質缺口。
 2. 每組必須清楚寫出具體搭配品項與份量（comboDetails），以及合理估算的重量（estimatedWeightGrams）、熱量（calories）與蛋白質/脂肪/碳水（g）。
-3. 說明推薦理由（reason），呼應今日的蛋白質/碳水/脂肪缺口與飲食偏好。`;
+3. 說明推薦理由（reason），明確指出能補上多少蛋白質／熱量缺口。`;
 
   const schema = {
     type: 'OBJECT',

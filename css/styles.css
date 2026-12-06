@@ -1429,7 +1429,7 @@ button {
 .toast-root {
   position: fixed;
   left: 50%;
-  bottom: calc(var(--safe-bottom) + 18px);
+  bottom: calc(var(--safe-bottom) + 78px);
   transform: translateX(-50%);
   z-index: 220;
   display: flex;
@@ -1437,6 +1437,12 @@ button {
   gap: 8px;
   width: min(92vw, 420px);
   pointer-events: none;
+}
+
+@media (min-width: 768px) {
+  .toast-root {
+    bottom: calc(var(--safe-bottom) + 22px);
+  }
 }
 
 .toast {
@@ -1464,4 +1470,579 @@ button {
 @keyframes slideUp {
   from { transform: translateY(18px); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
+}
+
+
+/* ==========================================================================
+   VITA log v3.0 — 4-Tab Responsive Layout, SVG Ring & Charts
+   ========================================================================== */
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.header-date-slot {
+  display: flex;
+  align-items: center;
+}
+
+.compact-date-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 3px 4px;
+}
+
+.compact-date-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.compact-date-btn:active {
+  transform: scale(0.92);
+}
+
+.compact-date-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 7px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.compact-today-btn {
+  padding: 3px 6px;
+  border-radius: 7px;
+  background: var(--primary-soft);
+  color: var(--primary-bright);
+  border: 1px solid var(--border-strong);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* App Body: Mobile Bottom Tab Bar (< 768px) & Desktop Left Sidebar (>= 768px) */
+.app-body {
+  flex: 1;
+  width: 100%;
+  max-width: 1220px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.tab-viewport {
+  flex: 1;
+  min-width: 0;
+  padding: 12px calc(var(--safe-right) + 14px) calc(74px + var(--safe-bottom) + 16px) calc(var(--safe-left) + 14px);
+}
+
+.tab-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Fixed Bottom 4-Tab Bar on Mobile */
+.tab-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 60;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  background: rgba(10, 20, 16, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-top: 1px solid var(--border-strong);
+  padding: 6px calc(var(--safe-right) + 8px) calc(var(--safe-bottom) + 6px) calc(var(--safe-left) + 8px);
+}
+
+.tab-nav-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 4px;
+  border-radius: 12px;
+  color: var(--text-muted);
+  font-weight: 700;
+  transition: background 0.16s, color 0.16s, transform 0.12s;
+}
+
+.tab-nav-btn:active {
+  transform: scale(0.95);
+}
+
+.tab-nav-icon {
+  font-size: 19px;
+  line-height: 1.1;
+}
+
+.tab-nav-label {
+  font-size: 11px;
+  letter-spacing: 0.2px;
+}
+
+.tab-nav-btn.active {
+  background: var(--primary-soft);
+  color: var(--primary-bright);
+}
+
+/* Desktop & Tablet Sidebar + 2-Column Dashboard */
+@media (min-width: 768px) {
+  .app-body {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 18px;
+    padding: 18px calc(var(--safe-right) + 18px) calc(var(--safe-bottom) + 28px) calc(var(--safe-left) + 18px);
+  }
+
+  .tab-nav {
+    position: sticky;
+    top: calc(var(--safe-top) + 74px);
+    width: 196px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+
+  .tab-nav-btn {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 11px 13px;
+  }
+
+  .tab-nav-icon {
+    font-size: 18px;
+  }
+
+  .tab-nav-label {
+    font-size: 14px;
+  }
+
+  .tab-viewport {
+    padding: 0;
+  }
+}
+
+/* Dashboard Two-Column Grid on Tablet/Desktop */
+.dash-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.dash-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+@media (min-width: 768px) {
+  .dash-grid {
+    grid-template-columns: minmax(320px, 1.05fr) minmax(300px, 1fr);
+    gap: 16px;
+  }
+}
+
+/* SVG Circular Calorie Ring Card */
+.ring-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.ring-stage {
+  position: relative;
+  width: 196px;
+  height: 196px;
+  margin: 4px auto 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.calorie-ring-svg {
+  width: 196px;
+  height: 196px;
+  transform: rotate(-90deg);
+}
+
+.ring-track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.08);
+  stroke-width: 13;
+}
+
+.ring-progress {
+  fill: none;
+  stroke: var(--primary-bright);
+  stroke-width: 13;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.35s ease, stroke 0.25s ease;
+}
+
+.ring-progress.warn {
+  stroke: var(--warning);
+}
+
+.ring-progress.over {
+  stroke: var(--danger);
+}
+
+.ring-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 16px;
+  pointer-events: none;
+}
+
+.ring-label {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.ring-value {
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -0.6px;
+  color: var(--primary-bright);
+  margin-top: 2px;
+}
+
+.ring-value.warn {
+  color: var(--warning);
+}
+
+.ring-value.over {
+  color: var(--danger);
+}
+
+.ring-unit {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.ring-sub {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+/* Collapsible Formula Pill (Collapsed by default) */
+.formula-accordion {
+  margin-top: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.formula-accordion summary {
+  padding: 8px 11px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.formula-accordion summary::-webkit-details-marker {
+  display: none;
+}
+
+.formula-accordion summary::after {
+  content: "▾";
+  color: var(--text-muted);
+  transition: transform 0.18s ease;
+}
+
+.formula-accordion[open] summary::after {
+  transform: rotate(180deg);
+}
+
+.formula-accordion-body {
+  padding: 0 11px 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.45;
+  padding-top: 8px;
+}
+
+/* Quick Add Food Hero + 4-Tile Strip */
+.hero-camera-btn {
+  width: 100%;
+  padding: 15px 16px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, var(--primary), var(--primary-dark));
+  color: #032217;
+  font-size: 16px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 6px 20px var(--primary-glow);
+  transition: transform 0.12s ease;
+}
+
+.hero-camera-btn:active {
+  transform: scale(0.98);
+}
+
+.quick-add-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.quick-add-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 10px 4px;
+  border-radius: 13px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  text-align: center;
+  transition: border-color 0.15s, background 0.15s, transform 0.12s;
+}
+
+.quick-add-tile:active {
+  transform: scale(0.96);
+}
+
+.quick-add-tile:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+}
+
+.quick-add-emoji {
+  font-size: 18px;
+  line-height: 1.1;
+}
+
+.quick-add-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.gap-meal-pill {
+  margin-top: 10px;
+  width: 100%;
+  padding: 9px 14px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  border: 1px solid var(--border-strong);
+  color: var(--primary-bright);
+  font-size: 13px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.gap-meal-pill:active {
+  transform: scale(0.98);
+}
+
+/* Twin Compact Water & Workout Cards on Dashboard */
+.twin-cards {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.twin-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 13px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.twin-card-clickable {
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.twin-card-clickable:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+
+.twin-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.twin-card-metric {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.twin-card-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.twin-water-btns {
+  display: flex;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.twin-water-btns .water-chip {
+  min-width: 0;
+  padding: 6px 4px;
+  font-size: 12px;
+}
+
+/* Water Timeline in Tab 3 */
+.water-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.water-timeline-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+/* Report SVG Trend Chart & Calibration Card */
+.trend-chart-wrap {
+  width: 100%;
+  overflow-x: auto;
+  padding-top: 6px;
+}
+
+.trend-chart-svg {
+  width: 100%;
+  min-width: 280px;
+  height: 156px;
+  display: block;
+}
+
+.calibration-progress-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.body-comp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+@media (min-width: 520px) {
+  .body-comp-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.tool-btn-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.history-total-note {
+  margin-top: 5px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  color: #bae6fd;
+  font-size: 11.5px;
+}
+
+@media (max-width: 390px) {
+  .brand-title {
+    font-size: 16px;
+  }
+  .compact-date-picker {
+    font-size: 11.5px;
+    padding: 3px 5px;
+  }
+  .quick-add-label {
+    font-size: 11px;
+  }
 }

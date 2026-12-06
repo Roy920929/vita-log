@@ -2,7 +2,7 @@
 // VITA log — Domain Models, BMR/Weight Goal Math, Macro Budget & Date Helpers
 // ============================================================================
 
-export const APP_VERSION = 'v2.2';
+export const APP_VERSION = 'v3.0';
 
 export const DEFAULT_MODEL_ID = 'gemini-3.5-flash-lite';
 
@@ -19,17 +19,43 @@ export const FORBIDDEN_LEGACY_PREFIXES = [
 ];
 
 export const BMR_FORMULA_MODES = [
-  { id: 'AUTO', label: '自動智慧選擇（預設）' },
-  { id: 'MIFFLIN', label: 'Mifflin-St Jeor（身高/體重/年齡/性別）' },
+  { id: 'AUTO', label: '自動智慧選擇（有體脂→Katch-McArdle；無→Mifflin-St Jeor）' },
   { id: 'KATCH_MCARDLE', label: 'Katch-McArdle（370 + 21.6 × LBM）' },
-  { id: 'CUNNINGHAM', label: 'Cunningham（500 + 22 × LBM，適合高肌肉量）' },
+  { id: 'MIFFLIN', label: 'Mifflin-St Jeor（身高/體重/年齡/性別）' },
+  { id: 'CUNNINGHAM', label: 'Cunningham（500 + 22 × LBM，適合低體脂高肌量・數值偏高）' },
   { id: 'CUSTOM', label: '自訂實測 BMR（如 InBody 實測值）' }
 ];
 
 export const DAILY_ACTIVITY_MULTIPLIERS = [
-  { value: 1.15, label: '1.15（久坐辦公，預設・含坐姿與 TEF）' },
-  { value: 1.20, label: '1.20（一般日常活動）' },
-  { value: 1.00, label: '1.00（僅純 BMR，不含日常係數）' }
+  { value: 1.10, label: '1.10（有同步手錶／步數時推薦・僅補 10% TEF 防重複）' },
+  { value: 1.20, label: '1.20（未同步手錶／步數之久坐日常基準）' },
+  { value: 1.00, label: '1.00（純 BMR，不含 TEF）' }
+];
+
+export const PROTEIN_ACTIVITY_TIERS = [
+  {
+    id: 'SEDENTARY',
+    label: '久坐／無運動習慣',
+    desc: '維持體重 1.0 g/kg・減脂赤字中 1.25 g/kg',
+    maintainPerKg: 1.0,
+    deficitPerKg: 1.25,
+    restPerKg: 1.25,
+    workoutPerKg: 1.25
+  },
+  {
+    id: 'LIGHT',
+    label: '輕度活動／偶爾運動（每週 1～2 次）',
+    desc: '休息日 1.3 g/kg・運動日 1.5 g/kg',
+    restPerKg: 1.3,
+    workoutPerKg: 1.5
+  },
+  {
+    id: 'STRENGTH',
+    label: '規律肌力訓練（每週 3 次以上）',
+    desc: '休息日 1.6 g/kg・運動日 1.85 g/kg',
+    restPerKg: 1.6,
+    workoutPerKg: 1.85
+  }
 ];
 
 export const FOOD_CATEGORIES = [
@@ -69,8 +95,10 @@ export const DEFAULT_PROFILE = {
   muscleMassKg: null,
   bmrFormulaMode: 'AUTO', // 'AUTO' | 'MIFFLIN' | 'KATCH_MCARDLE' | 'CUNNINGHAM' | 'CUSTOM'
   customBmrKcal: null,
-  dailyActivityMultiplier: 1.15, // 1.15 (久坐辦公，預設) | 1.20 (一般日常) | 1.00 (僅純 BMR)
+  dailyActivityMultiplier: 1.10, // 1.10 (預設，僅補 10% TEF 防重複) | 1.20 (未同步久坐基準) | 1.00 (純 BMR)
   bmrFloorEnabled: true, // 不低於 BMR 保護開關（預設開啟）
+  activityHabitTier: 'STRENGTH', // 'SEDENTARY' | 'LIGHT' | 'STRENGTH'
+  highBodyFatRefWeightEnabled: true, // 高體脂基準體重防灌水開關（預設開啟）
   targetWeightKg: null,
   targetWeeks: 12,
   dailyWorkoutGoalKcal: 350,
@@ -83,7 +111,7 @@ export const DEFAULT_PROFILE = {
   fatPercent: 25,
   carbsPercent: 45,
   // Workout day
-  workoutProteinPerKg: 2.0,
+  workoutProteinPerKg: 1.85,
   workoutFatPerKg: 0.8,
   workoutProteinPercent: 35,
   workoutFatPercent: 25,
@@ -213,14 +241,107 @@ export function replaceDateKeepingTime(originalTimestamp, newDateIso) {
 // ============================================================================
 
 /**
- * Normalizes dailyActivityMultiplier to a safe value (defaults to 1.15).
+ * Normalizes dailyActivityMultiplier to a safe value (defaults to 1.10).
  */
 export function getSafeActivityMultiplier(profile) {
   const raw = profile?.dailyActivityMultiplier;
-  if (raw === null || raw === undefined || raw === '') return 1.15;
+  if (raw === null || raw === undefined || raw === '') return 1.10;
   const num = Number(raw);
-  if (!Number.isFinite(num)) return 1.15;
+  if (!Number.isFinite(num)) return 1.10;
   return clamp(Math.round(num * 100) / 100, 1.0, 2.0);
+}
+
+/**
+ * Returns recommended protein g/kg preset for the selected activity habit tier.
+ */
+export function getProteinTierPreset(tierId, dailyAdjustmentKcal = 0) {
+  const id = String(tierId || 'STRENGTH').toUpperCase();
+  const isDeficit = Number(dailyAdjustmentKcal) < 0;
+  if (id === 'SEDENTARY') {
+    const val = isDeficit ? 1.25 : 1.0;
+    return { id: 'SEDENTARY', restPerKg: val, workoutPerKg: val };
+  }
+  if (id === 'LIGHT') {
+    return { id: 'LIGHT', restPerKg: 1.3, workoutPerKg: 1.5 };
+  }
+  return { id: 'STRENGTH', restPerKg: 1.6, workoutPerKg: 1.85 };
+}
+
+/**
+ * Steps-to-kcal formula linked to body weight: steps * weightKg * 0.0005.
+ */
+export function calculateStepsKcal(steps, weightKg) {
+  const s = Math.max(0, Math.round(Number(steps) || 0));
+  const w = clamp(Number(weightKg) || 70, 25, 300);
+  if (s <= 0) return 0;
+  return Math.round(s * w * 0.0005);
+}
+
+/**
+ * High body-fat reference weight anti-inflation helper:
+ * When male BF > 25% or female BF > 32% (or targetWeightKg <= weightKg * 0.9),
+ * caps reference weight to min(weightKg, LBM / 0.8), or min(weightKg, targetWeightKg) when BF is absent.
+ */
+export function calculateReferenceWeight(profile, leanBodyMassKg = null) {
+  const weightKg = clamp(Number(profile.weightKg) || 70, 25, 300);
+  const enabled =
+    profile.highBodyFatRefWeightEnabled !== undefined
+      ? Boolean(profile.highBodyFatRefWeightEnabled)
+      : true;
+
+  if (!enabled) {
+    return { refWeightKg: weightKg, isCapped: false, reason: '' };
+  }
+
+  const bf =
+    profile.bodyFatPercent !== null &&
+    profile.bodyFatPercent !== '' &&
+    profile.bodyFatPercent !== undefined
+      ? Number(profile.bodyFatPercent)
+      : null;
+  const hasValidBf = bf !== null && Number.isFinite(bf) && bf > 0 && bf < 70;
+  const bfThreshold = profile.gender === 'FEMALE' ? 32 : 25;
+  const isHighBf = hasValidBf && bf > bfThreshold;
+
+  const targetW =
+    profile.targetWeightKg !== null &&
+    profile.targetWeightKg !== '' &&
+    profile.targetWeightKg !== undefined
+      ? Number(profile.targetWeightKg)
+      : null;
+  const hasValidTarget = targetW !== null && Number.isFinite(targetW) && targetW > 20 && targetW < 300;
+  const isSignificantTargetLower = hasValidTarget && targetW <= weightKg * 0.9;
+
+  if (!isHighBf && !isSignificantTargetLower) {
+    return { refWeightKg: weightKg, isCapped: false, reason: '' };
+  }
+
+  if (hasValidBf) {
+    const lbm = leanBodyMassKg !== null ? leanBodyMassKg : weightKg * (1 - bf / 100);
+    const capped = Math.min(weightKg, lbm / 0.8);
+    const rounded = Math.round(capped * 10) / 10;
+    if (rounded < weightKg - 0.05) {
+      return {
+        refWeightKg: rounded,
+        isCapped: true,
+        reason: isHighBf
+          ? `體脂 ${formatOneDecimal(bf)}% > ${bfThreshold}%，基準體重取 LBM÷0.8 = ${formatOneDecimal(rounded)} kg`
+          : `目標體重顯著低於現況，基準體重取 LBM÷0.8 = ${formatOneDecimal(rounded)} kg`
+      };
+    }
+  } else if (hasValidTarget) {
+    const capped = Math.min(weightKg, targetW);
+    const rounded = Math.round(capped * 10) / 10;
+    if (rounded < weightKg - 0.05) {
+      return {
+        refWeightKg: rounded,
+        isCapped: true,
+        reason: `無體脂率且目標體重顯著較低，基準體重取目標體重 ${formatOneDecimal(rounded)} kg`
+      };
+    }
+  }
+
+  return { refWeightKg: weightKg, isCapped: false, reason: '' };
 }
 
 /**
@@ -414,12 +535,13 @@ export function calculateCalorieBudget(
   manualWorkoutDayOverride = null,
   dailyActivity = null
 ) {
+  const weightKg = clamp(Number(profile.weightKg) || 70, 25, 300);
   const bmrDetails = calculateBmrDetails(profile);
   const bmr = bmrDetails.bmrKcal;
   const activityMult = getSafeActivityMultiplier(profile);
   const baseDailyBurn = Math.round(bmr * activityMult);
 
-  // Synced daily activity (steps / activeKcal / totalKcal) with anti-double-counting
+  // Synced daily activity (steps / activeKcal / totalKcal) with strict anti-double-counting
   const syncedSteps = Math.max(0, Math.round(Number(dailyActivity?.steps) || 0));
   const syncedActiveKcal =
     dailyActivity?.syncedActiveKcal !== null &&
@@ -436,18 +558,19 @@ export function calculateCalorieBudget(
       ? Math.round(Number(dailyActivity.totalKcal))
       : null;
 
-  // Rule: When both activeKcal and steps exist, prioritize activeKcal (never double-count steps)
+  // Strict priority: activeKcal ALWAYS overrides steps (never double-count).
+  // When activeKcal is absent, steps kcal = steps * weightKg * 0.0005.
   let syncedActivityBurn = 0;
   let syncedActivitySource = 'NONE'; // 'ACTIVE_KCAL' | 'STEPS' | 'NONE'
   if (syncedActiveKcal !== null && syncedActiveKcal > 0) {
     syncedActivityBurn = syncedActiveKcal;
     syncedActivitySource = 'ACTIVE_KCAL';
   } else if (syncedSteps > 0) {
-    syncedActivityBurn = Math.round(syncedSteps * 0.04);
+    syncedActivityBurn = calculateStepsKcal(syncedSteps, weightKg);
     syncedActivitySource = 'STEPS';
   }
 
-  // Rule: Workouts marked includedInActiveKcal=true are display/trigger-only; only manual workouts add to TDEE
+  // Workouts marked includedInActiveKcal=true are display/trigger-only; only manual workouts add to TDEE
   const manualWorkoutKcal = Math.max(
     0,
     workoutLogs
@@ -463,14 +586,10 @@ export function calculateCalorieBudget(
 
   const active = syncedActivityBurn + manualWorkoutKcal;
 
-  // Watch totalKcal override mode: only when totalKcal >= BMR AND user opted in
-  const canUseTotalKcalOverride = syncedTotalKcal !== null && syncedTotalKcal >= bmr;
-  const isUsingTotalKcalOverride =
-    Boolean(dailyActivity?.useTotalKcalOverride) && canUseTotalKcalOverride;
-
-  const tdeeCalories = isUsingTotalKcalOverride
-    ? syncedTotalKcal + manualWorkoutKcal
-    : baseDailyBurn + syncedActivityBurn + manualWorkoutKcal;
+  // v3.0: Today's TDEE ALWAYS uses (BMR * static multiplier) + today's active burn.
+  // Live same-day totalKcal is NEVER used to override today's budget (stored for historical report reference only).
+  const isUsingTotalKcalOverride = false;
+  const tdeeCalories = baseDailyBurn + active;
 
   const adjustment = Number(profile.dailyAdjustmentKcal) || 0;
   const rawTargetCalories = tdeeCalories + adjustment;
@@ -490,27 +609,55 @@ export function calculateCalorieBudget(
   const consumedFatG = entries.reduce((sum, e) => sum + (Number(e.fatGrams) || 0), 0);
   const consumedCarbsG = entries.reduce((sum, e) => sum + (Number(e.carbsGrams) || 0), 0);
 
+  // Reference weight with high body-fat anti-inflation cap
+  const refWeight = calculateReferenceWeight(profile, bmrDetails.leanBodyMassKg);
+  const refWeightKg = refWeight.refWeightKg;
+  const fatFloorGrams = Math.round(refWeightKg * 0.65 * 10) / 10;
+
   let targetProteinG;
   let targetFatG;
   let targetCarbsG;
+  let appliedProteinPerKg = null;
 
-  if (profile.macroMode === 'GRAMS_PER_KG') {
-    const pPerKg = isWorkoutDay ? Number(profile.workoutProteinPerKg) : Number(profile.restProteinPerKg);
-    const fPerKg = isWorkoutDay ? Number(profile.workoutFatPerKg) : Number(profile.restFatPerKg);
-    const weight = Number(profile.weightKg) || 70;
-    targetProteinG = Math.max(30, Math.round(weight * (pPerKg || 1.6)));
-    targetFatG = Math.max(20, Math.round(weight * (fPerKg || 0.8)));
-    const remainingCarbsKcal = Math.max(100, targetCalories - targetProteinG * 4 - targetFatG * 9);
-    targetCarbsG = Math.max(25, Math.round(remainingCarbsKcal / 4));
-  } else {
+  if (profile.macroMode === 'PERCENTAGE') {
     const pPct = isWorkoutDay ? Number(profile.workoutProteinPercent) : Number(profile.proteinPercent);
     const fPct = isWorkoutDay ? Number(profile.workoutFatPercent) : Number(profile.fatPercent);
     const cPct = isWorkoutDay ? Number(profile.workoutCarbsPercent) : Number(profile.carbsPercent);
     const sumPct = Math.max(1, (pPct || 30) + (fPct || 25) + (cPct || 45));
-    targetProteinG = Math.max(30, Math.round((targetCalories * (pPct / sumPct)) / 4));
-    targetFatG = Math.max(20, Math.round((targetCalories * (fPct / sumPct)) / 9));
-    targetCarbsG = Math.max(25, Math.round((targetCalories * (cPct / sumPct)) / 4));
+    targetProteinG = Math.max(20, Math.round((targetCalories * ((pPct || 30) / sumPct)) / 4));
+    const fatByPct = (targetCalories * ((fPct || 25) / sumPct)) / 9;
+    targetFatG = Math.max(15, Math.round(Math.max(fatByPct, refWeightKg * 0.65)));
+    targetCarbsG = Math.max(0, Math.round((targetCalories - targetProteinG * 4 - targetFatG * 9) / 4));
+  } else {
+    // Closed-loop scientific macro calculation:
+    // P = refWeight * proteinPerKg
+    // F = max(targetCalories * fatRatio(default 25%) / 9, refWeight * 0.65)
+    // C = max(0, (targetCalories - P*4 - F*9) / 4)
+    const tierPreset = getProteinTierPreset(profile.activityHabitTier, adjustment);
+    const rawPPerKg = isWorkoutDay
+      ? (profile.workoutProteinPerKg !== undefined && profile.workoutProteinPerKg !== null
+          ? Number(profile.workoutProteinPerKg)
+          : tierPreset.workoutPerKg)
+      : (profile.restProteinPerKg !== undefined && profile.restProteinPerKg !== null
+          ? Number(profile.restProteinPerKg)
+          : tierPreset.restPerKg);
+    appliedProteinPerKg = clamp(Number.isFinite(rawPPerKg) && rawPPerKg > 0 ? rawPPerKg : tierPreset.restPerKg, 0.6, 4.5);
+
+    const fatPctRaw = isWorkoutDay
+      ? Number(profile.workoutFatPercent ?? profile.fatPercent ?? 25)
+      : Number(profile.fatPercent ?? 25);
+    const fatRatio = clamp(Number.isFinite(fatPctRaw) && fatPctRaw > 0 ? fatPctRaw : 25, 15, 45) / 100;
+
+    targetProteinG = Math.max(20, Math.round(refWeightKg * appliedProteinPerKg));
+    const fatFromRatio = (targetCalories * fatRatio) / 9;
+    const fatFromFloor = refWeightKg * 0.65;
+    targetFatG = Math.max(15, Math.round(Math.max(fatFromRatio, fatFromFloor)));
+    const remainingKcalForCarbs = targetCalories - targetProteinG * 4 - targetFatG * 9;
+    targetCarbsG = Math.max(0, Math.round(remainingKcalForCarbs / 4));
   }
+
+  const macroCaloriesSum = targetProteinG * 4 + targetFatG * 9 + targetCarbsG * 4;
+  const macroCaloriesDiff = macroCaloriesSum - targetCalories;
 
   const workoutGoalKcal = Math.max(50, Number(profile.dailyWorkoutGoalKcal) || 350);
   const exerciseGapKcal = Math.max(0, workoutGoalKcal - active);
@@ -523,26 +670,20 @@ export function calculateCalorieBudget(
         ? ` + 盈餘 ${adjustment}`
         : '';
 
-  let formulaCore;
-  if (isUsingTotalKcalOverride) {
-    const extraPart = manualWorkoutKcal > 0 ? ` + 手動運動 ${manualWorkoutKcal}` : '';
-    formulaCore = `手錶總消耗 ${syncedTotalKcal}${extraPart}${adjSegment}`;
+  const multText = activityMult.toFixed(2);
+  let activitySegment = '';
+  if (syncedActivityBurn > 0 && manualWorkoutKcal > 0) {
+    const srcTag = syncedActivitySource === 'STEPS' ? '(步數)' : '';
+    activitySegment = ` + 活動 ${syncedActivityBurn}${srcTag} + 手動運動 ${manualWorkoutKcal}`;
+  } else if (syncedActivityBurn > 0) {
+    const srcTag = syncedActivitySource === 'STEPS' ? '(步數)' : '';
+    activitySegment = ` + 活動 ${syncedActivityBurn}${srcTag}`;
+  } else if (manualWorkoutKcal > 0) {
+    activitySegment = ` + 活動 ${manualWorkoutKcal}`;
   } else {
-    const multText = activityMult.toFixed(2);
-    let activitySegment = '';
-    if (syncedActivityBurn > 0 && manualWorkoutKcal > 0) {
-      const srcTag = syncedActivitySource === 'STEPS' ? '(步數)' : '';
-      activitySegment = ` + 活動 ${syncedActivityBurn}${srcTag} + 手動運動 ${manualWorkoutKcal}`;
-    } else if (syncedActivityBurn > 0) {
-      const srcTag = syncedActivitySource === 'STEPS' ? '(步數)' : '';
-      activitySegment = ` + 活動 ${syncedActivityBurn}${srcTag}`;
-    } else if (manualWorkoutKcal > 0) {
-      activitySegment = ` + 活動 ${manualWorkoutKcal}`;
-    } else {
-      activitySegment = ` + 活動 0`;
-    }
-    formulaCore = `BMR ${bmr} × ${multText}${activitySegment}${adjSegment}`;
+    activitySegment = ` + 活動 0`;
   }
+  const formulaCore = `BMR ${bmr} × ${multText}${activitySegment}${adjSegment}`;
 
   const formulaBreakdown = isBmrFloorApplied
     ? `${formulaCore} = ${rawTargetCalories} → BMR 保底 ${targetCalories} kcal`
@@ -578,9 +719,16 @@ export function calculateCalorieBudget(
     targetCalories,
     consumedCalories,
     remainingCalories: targetCalories - consumedCalories,
+    referenceWeightKg: refWeightKg,
+    isRefWeightCapped: refWeight.isCapped,
+    refWeightNote: refWeight.reason,
+    appliedProteinPerKg,
+    fatFloorGrams,
     targetProteinG,
     targetFatG,
     targetCarbsG,
+    macroCaloriesSum,
+    macroCaloriesDiff,
     consumedProteinG,
     consumedFatG,
     consumedCarbsG,
@@ -590,5 +738,98 @@ export function calculateCalorieBudget(
     workoutGoalKcal,
     exerciseGapKcal,
     formulaBreakdown
+  };
+}
+
+/**
+ * 14-day empirical TDEE back-calculation calibration:
+ * Requires >= 7 valid food-logged days AND >= 2 cross-day weight records within the last 14 days.
+ * Empirical TDEE = avgDailyIntake - (weightDeltaKg * 7700 / spanDays).
+ */
+export function calculateEmpiricalTdee14d({
+  dailyIntakes = [], // [{ dateKey, calories, formulaTdee }] within 14-day window
+  weightRecords = [], // [{ dateKey, weightKg }] sorted ascending by dateKey within 14-day window
+  fallbackFormulaTdee = 0
+}) {
+  const validFoodDays = dailyIntakes.filter((d) => Number(d.calories) > 0);
+  const sortedWeights = [...weightRecords]
+    .filter((w) => w.dateKey && Number(w.weightKg) > 20 && Number(w.weightKg) < 300)
+    .sort((a, b) => (a.dateKey < b.dateKey ? -1 : a.dateKey > b.dateKey ? 1 : 0));
+
+  const validFoodDaysCount = validFoodDays.length;
+  const weightCount = sortedWeights.length;
+
+  let spanDays = 0;
+  let earliestWeight = null;
+  let latestWeight = null;
+  if (weightCount >= 2) {
+    earliestWeight = sortedWeights[0];
+    latestWeight = sortedWeights[weightCount - 1];
+    const startDt = parseLocalDateIso(earliestWeight.dateKey);
+    const endDt = parseLocalDateIso(latestWeight.dateKey);
+    spanDays = Math.round((endDt.getTime() - startDt.getTime()) / (24 * 60 * 60 * 1000));
+  }
+
+  const isReady = validFoodDaysCount >= 7 && weightCount >= 2 && spanDays >= 1;
+  const avgDailyIntake =
+    validFoodDaysCount > 0
+      ? Math.round(validFoodDays.reduce((s, d) => s + Number(d.calories), 0) / validFoodDaysCount)
+      : 0;
+
+  const formulaDaysWithTdee = validFoodDays.filter((d) => Number(d.formulaTdee) > 0);
+  const avgFormulaTdee =
+    formulaDaysWithTdee.length > 0
+      ? Math.round(
+          formulaDaysWithTdee.reduce((s, d) => s + Number(d.formulaTdee), 0) / formulaDaysWithTdee.length
+        )
+      : Math.round(Number(fallbackFormulaTdee) || 0);
+
+  if (!isReady) {
+    return {
+      isReady: false,
+      validFoodDaysCount,
+      requiredFoodDays: 7,
+      weightCount,
+      requiredWeights: 2,
+      spanDays,
+      avgDailyIntake,
+      avgFormulaTdee,
+      earliestWeight,
+      latestWeight,
+      weightDeltaKg: null,
+      empiricalTdee: null,
+      diffFromFormula: null,
+      insight: `累積滿 7 天飲食紀錄與 2 筆跨日體重後，將自動反推您的真實實測 TDEE。`
+    };
+  }
+
+  const weightDeltaKg = Math.round((latestWeight.weightKg - earliestWeight.weightKg) * 10) / 10;
+  const empiricalTdee = Math.round(avgDailyIntake - (weightDeltaKg * 7700) / spanDays);
+  const diffFromFormula = empiricalTdee - avgFormulaTdee;
+
+  let insight;
+  if (Math.abs(diffFromFormula) <= 100) {
+    insight = '✅ 實測 TDEE 與公式推估誤差在 ±100 kcal 內，目前設定相當精準！';
+  } else if (diffFromFormula > 100) {
+    insight = `📈 實測代謝比公式高約 ${diffFromFormula} kcal/日，若減重速度過快或常感飢餓，可適度調高靜態係數或設定自訂 BMR。`;
+  } else {
+    insight = `📉 實測代謝比公式低約 ${Math.abs(diffFromFormula)} kcal/日，建議留意烹調隱藏油脂記錄，或調低靜態係數／設定自訂 BMR 校正。`;
+  }
+
+  return {
+    isReady: true,
+    validFoodDaysCount,
+    requiredFoodDays: 7,
+    weightCount,
+    requiredWeights: 2,
+    spanDays,
+    avgDailyIntake,
+    avgFormulaTdee,
+    earliestWeight,
+    latestWeight,
+    weightDeltaKg,
+    empiricalTdee,
+    diffFromFormula,
+    insight
   };
 }

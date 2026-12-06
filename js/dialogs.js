@@ -9,12 +9,15 @@ import {
   DEFAULT_MODEL_ID,
   FOOD_CATEGORIES,
   MEAL_TYPES,
+  PROTEIN_ACTIVITY_TIERS,
   WORKOUT_PRESETS,
   calculateBmrDetails,
+  calculateCalorieBudget,
   calculateWeightGoalPlan,
   clamp,
   formatOneDecimal,
   formatTimeHHmm,
+  getProteinTierPreset,
   getSafeActivityMultiplier,
   getTodayIso,
   inferMealType,
@@ -134,18 +137,29 @@ export function openSettingsModal({ onSaved }) {
         <div id="bmr-cunningham-tip" class="hidden"></div>
         <div id="bmr-live-box" class="alert-box"></div>
         <div class="field">
-          <label for="set-activity-mult">日常活動係數（涵蓋上班坐姿與食物產熱效應 TEF）</label>
+          <label for="set-activity-mult">靜態活動係數（涵蓋食物產熱效應 TEF）</label>
           <select id="set-activity-mult">
-            ${DAILY_ACTIVITY_MULTIPLIERS.map((opt) => {
+            ${(() => {
               const currentMult = getSafeActivityMultiplier(profile);
-              const isSel = Math.abs(currentMult - opt.value) < 0.005;
-              return `<option value="${opt.value.toFixed(2)}" ${isSel ? 'selected' : ''}>${escapeHtml(opt.label)}</option>`;
-            }).join('')}
+              const options = [...DAILY_ACTIVITY_MULTIPLIERS];
+              if (!options.some((o) => Math.abs(o.value - currentMult) < 0.005)) {
+                options.push({
+                  value: currentMult,
+                  label: `${currentMult.toFixed(2)}（原設定值，建議改為 1.10 或 1.20）`
+                });
+              }
+              return options
+                .map((opt) => {
+                  const isSel = Math.abs(currentMult - opt.value) < 0.005;
+                  return `<option value="${opt.value.toFixed(2)}" ${isSel ? 'selected' : ''}>${escapeHtml(opt.label)}</option>`;
+                })
+                .join('');
+            })()}
           </select>
         </div>
         <label class="checkbox-row">
           <input type="checkbox" id="set-bmr-floor" ${profile.bmrFloorEnabled !== false ? 'checked' : ''}>
-          <span>🛡️ 不低於 BMR 保護開關（扣除赤字若低於 BMR 自動保底為 BMR）</span>
+          <span>🛡️ 不低於 BMR 保底保護開關（扣除赤字若低於 BMR 自動保底為 BMR）</span>
         </label>
       </div>
 
@@ -182,16 +196,31 @@ export function openSettingsModal({ onSaved }) {
         </div>
       </div>
 
-      <!-- Dual Macro Settings (Rest Day vs Workout Day) -->
+      <!-- Dual Macro Settings (Protein Tiers + High-BF Reference Cap + Closed-Loop Macros) -->
       <div class="form-section">
         <div class="form-section-title">
-          <span>三大營養素與運動日高蛋白切換</span>
+          <span>蛋白質分級與三大營養素閉合算法</span>
         </div>
+
+        <div class="field">
+          <label for="set-habit-tier">運動習慣／蛋白質分級（快速套用，仍可手動微調）</label>
+          <select id="set-habit-tier">
+            ${PROTEIN_ACTIVITY_TIERS.map(
+              (t) => `<option value="${t.id}" ${(profile.activityHabitTier || 'STRENGTH') === t.id ? 'selected' : ''}>${escapeHtml(t.label)}（${escapeHtml(t.desc)}）</option>`
+            ).join('')}
+          </select>
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="set-high-bf-ref" ${profile.highBodyFatRefWeightEnabled !== false ? 'checked' : ''}>
+          <span>⚖️ 高體脂基準體重防灌水（男體脂 > 25%／女 > 32% 自動取 min(體重, LBM÷0.8)）</span>
+        </label>
+
         <div class="form-row">
           <div class="field">
             <label for="set-macro-mode">計算模式</label>
             <select id="set-macro-mode">
-              <option value="GRAMS_PER_KG" ${profile.macroMode === 'GRAMS_PER_KG' ? 'selected' : ''}>依體重克數 (g/kg)</option>
+              <option value="GRAMS_PER_KG" ${profile.macroMode === 'GRAMS_PER_KG' ? 'selected' : ''}>科學閉合 (蛋白 g/kg＋脂肪 %/底線)</option>
               <option value="PERCENTAGE" ${profile.macroMode === 'PERCENTAGE' ? 'selected' : ''}>依熱量比例 (%)</option>
             </select>
           </div>
@@ -202,26 +231,19 @@ export function openSettingsModal({ onSaved }) {
         </div>
 
         <div id="macro-gkg-fields" class="${profile.macroMode === 'GRAMS_PER_KG' ? '' : 'hidden'}">
-          <div class="field-hint" style="margin-bottom:6px;font-weight:700;color:var(--text-secondary);">休息日（g / kg 體重，碳水自動補齊剩餘熱量）</div>
-          <div class="form-row" style="margin-bottom:10px;">
+          <div class="field-hint" style="margin-bottom:6px;color:var(--text-secondary);">蛋白質依基準體重計算；脂肪取 <code>max(熱量×脂肪比例, 基準體重×0.65g)</code> 守住荷爾蒙底線；碳水精準閉合剩餘熱量。</div>
+          <div class="form-row-3" style="margin-bottom:8px;">
             <div class="field">
-              <label for="set-rest-p-kg">休息日 蛋白質 (g/kg)</label>
-              <input type="number" id="set-rest-p-kg" inputmode="decimal" step="0.1" value="${profile.restProteinPerKg}">
+              <label for="set-rest-p-kg">休息日 蛋白 g/kg</label>
+              <input type="number" id="set-rest-p-kg" inputmode="decimal" step="0.05" value="${profile.restProteinPerKg}">
             </div>
             <div class="field">
-              <label for="set-rest-f-kg">休息日 脂肪 (g/kg)</label>
-              <input type="number" id="set-rest-f-kg" inputmode="decimal" step="0.1" value="${profile.restFatPerKg}">
-            </div>
-          </div>
-          <div class="field-hint" style="margin-bottom:6px;font-weight:700;color:var(--primary-bright);">運動日（自動切換高蛋白）</div>
-          <div class="form-row">
-            <div class="field">
-              <label for="set-work-p-kg">運動日 蛋白質 (g/kg)</label>
-              <input type="number" id="set-work-p-kg" inputmode="decimal" step="0.1" value="${profile.workoutProteinPerKg}">
+              <label for="set-work-p-kg">運動日 蛋白 g/kg</label>
+              <input type="number" id="set-work-p-kg" inputmode="decimal" step="0.05" value="${profile.workoutProteinPerKg}">
             </div>
             <div class="field">
-              <label for="set-work-f-kg">運動日 脂肪 (g/kg)</label>
-              <input type="number" id="set-work-f-kg" inputmode="decimal" step="0.1" value="${profile.workoutFatPerKg}">
+              <label for="set-fat-ratio">脂肪比例 %</label>
+              <input type="number" id="set-fat-ratio" inputmode="numeric" min="15" max="45" value="${profile.fatPercent ?? 25}">
             </div>
           </div>
         </div>
@@ -258,6 +280,8 @@ export function openSettingsModal({ onSaved }) {
             </div>
           </div>
         </div>
+
+        <div id="macro-closure-preview" class="alert-box"></div>
       </div>
 
       <!-- Dietary Preferences -->
@@ -287,6 +311,12 @@ export function openSettingsModal({ onSaved }) {
         const muscleVal = sheet.querySelector('#set-muscle').value.trim();
         const customBmrVal = sheet.querySelector('#set-custom-bmr').value.trim();
         const twVal = sheet.querySelector('#set-target-weight').value.trim();
+        const macroMode = sheet.querySelector('#set-macro-mode').value;
+        const fatRatioVal =
+          macroMode === 'GRAMS_PER_KG'
+            ? clamp(Number(sheet.querySelector('#set-fat-ratio')?.value) || 25, 15, 45)
+            : clamp(Number(sheet.querySelector('#set-rest-f-pct')?.value) || 25, 10, 60);
+
         return {
           gender: sheet.querySelector('#set-gender').value,
           age: clamp(Number(sheet.querySelector('#set-age').value) || 30, 10, 120),
@@ -296,24 +326,29 @@ export function openSettingsModal({ onSaved }) {
           muscleMassKg: muscleVal === '' ? null : clamp(Number(muscleVal), 10, 150),
           bmrFormulaMode: sheet.querySelector('#set-bmr-mode').value || 'AUTO',
           customBmrKcal: customBmrVal === '' ? null : clamp(Math.round(Number(customBmrVal)), 500, 6000),
-          dailyActivityMultiplier: clamp(Number(sheet.querySelector('#set-activity-mult').value) || 1.15, 1.0, 2.0),
+          dailyActivityMultiplier: clamp(Number(sheet.querySelector('#set-activity-mult').value) || 1.10, 1.0, 2.0),
           bmrFloorEnabled: Boolean(sheet.querySelector('#set-bmr-floor')?.checked),
+          activityHabitTier: sheet.querySelector('#set-habit-tier')?.value || 'STRENGTH',
+          highBodyFatRefWeightEnabled: Boolean(sheet.querySelector('#set-high-bf-ref')?.checked),
           targetWeightKg: twVal === '' ? null : clamp(Number(twVal), 25, 250),
           targetWeeks: clamp(Number(sheet.querySelector('#set-target-weeks').value) || 12, 1, 200),
           dailyWorkoutGoalKcal: clamp(Number(sheet.querySelector('#set-workout-goal').value) || 350, 50, 3000),
           dailyAdjustmentKcal: clamp(Number(sheet.querySelector('#set-adj').value) || 0, -1500, 1500),
           dailyWaterGoalMl: clamp(Number(sheet.querySelector('#set-water-goal').value) || 2500, 500, 10000),
-          macroMode: sheet.querySelector('#set-macro-mode').value,
+          macroMode,
           workoutDayThresholdKcal: clamp(Number(sheet.querySelector('#set-workout-threshold').value) || 250, 50, 2000),
           restProteinPerKg: clamp(Number(sheet.querySelector('#set-rest-p-kg').value) || 1.6, 0.6, 4.0),
-          restFatPerKg: clamp(Number(sheet.querySelector('#set-rest-f-kg').value) || 0.8, 0.3, 2.5),
-          workoutProteinPerKg: clamp(Number(sheet.querySelector('#set-work-p-kg').value) || 2.0, 0.6, 4.5),
-          workoutFatPerKg: clamp(Number(sheet.querySelector('#set-work-f-kg').value) || 0.8, 0.3, 2.5),
+          restFatPerKg: profile.restFatPerKg ?? 0.8,
+          workoutProteinPerKg: clamp(Number(sheet.querySelector('#set-work-p-kg').value) || 1.85, 0.6, 4.5),
+          workoutFatPerKg: profile.workoutFatPerKg ?? 0.8,
           proteinPercent: clamp(Number(sheet.querySelector('#set-rest-p-pct').value) || 30, 10, 60),
-          fatPercent: clamp(Number(sheet.querySelector('#set-rest-f-pct').value) || 25, 10, 60),
+          fatPercent: fatRatioVal,
           carbsPercent: clamp(Number(sheet.querySelector('#set-rest-c-pct').value) || 45, 5, 75),
           workoutProteinPercent: clamp(Number(sheet.querySelector('#set-work-p-pct').value) || 35, 10, 65),
-          workoutFatPercent: clamp(Number(sheet.querySelector('#set-work-f-pct').value) || 25, 10, 60),
+          workoutFatPercent:
+            macroMode === 'GRAMS_PER_KG'
+              ? fatRatioVal
+              : clamp(Number(sheet.querySelector('#set-work-f-pct').value) || 25, 10, 60),
           workoutCarbsPercent: clamp(Number(sheet.querySelector('#set-work-c-pct').value) || 40, 5, 75),
           dietaryPreferences: sheet.querySelector('#set-pref').value.trim()
         };
@@ -378,6 +413,29 @@ export function openSettingsModal({ onSaved }) {
           }
         }
 
+        const macroPreview = sheet.querySelector('#macro-closure-preview');
+        if (macroPreview) {
+          const restPreview = calculateCalorieBudget(draft, [], [], false, null);
+          const workPreview = calculateCalorieBudget(
+            draft,
+            [],
+            [{ caloriesKcal: draft.dailyWorkoutGoalKcal || 350, includedInActiveKcal: false }],
+            true,
+            null
+          );
+          const refNote = restPreview.isRefWeightCapped
+            ? `<div style="color:var(--primary-bright);font-size:12px;">⚖️ ${escapeHtml(restPreview.refWeightNote)}</div>`
+            : `<div style="font-size:12px;color:var(--text-muted);">基準體重：${formatOneDecimal(restPreview.referenceWeightKg)} kg（荷爾蒙脂肪底線 ≥ ${formatOneDecimal(restPreview.fatFloorGrams)} g）</div>`;
+          macroPreview.innerHTML = `
+            <div style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;">
+              <strong>閉合試算預覽（誤差 ≤ ±5 kcal）</strong>
+              ${refNote}
+              <div>• 休息日（${restPreview.targetCalories} kcal）：P <strong>${restPreview.targetProteinG}g</strong> / F <strong>${restPreview.targetFatG}g</strong> / C <strong>${restPreview.targetCarbsG}g</strong>（合計 ${restPreview.macroCaloriesSum} kcal）</div>
+              <div>• 運動日（含目標 ${draft.dailyWorkoutGoalKcal} kcal → ${workPreview.targetCalories} kcal）：P <strong>${workPreview.targetProteinG}g</strong> / F <strong>${workPreview.targetFatG}g</strong> / C <strong>${workPreview.targetCarbsG}g</strong>（合計 ${workPreview.macroCaloriesSum} kcal）</div>
+            </div>
+          `;
+        }
+
         const plan = calculateWeightGoalPlan(draft);
         const planBox = sheet.querySelector('#weight-plan-live-box');
         if (!plan) {
@@ -424,11 +482,36 @@ export function openSettingsModal({ onSaved }) {
         });
       };
 
+      // Protein activity tier quick-apply
+      sheet.querySelector('#set-habit-tier')?.addEventListener('change', (e) => {
+        const adj = Number(sheet.querySelector('#set-adj').value) || 0;
+        const preset = getProteinTierPreset(e.target.value, adj);
+        sheet.querySelector('#set-rest-p-kg').value = String(preset.restPerKg);
+        sheet.querySelector('#set-work-p-kg').value = String(preset.workoutPerKg);
+        updateLiveCalculators();
+        showToast(`已套用分級蛋白質：休息日 ${preset.restPerKg} / 運動日 ${preset.workoutPerKg} g/kg`);
+      });
+
+      // Keep SEDENTARY tier protein synced when deficit sign toggles (1.0 maintain vs 1.25 deficit)
+      sheet.querySelector('#set-adj')?.addEventListener('change', () => {
+        if (sheet.querySelector('#set-habit-tier')?.value === 'SEDENTARY') {
+          const curRest = Number(sheet.querySelector('#set-rest-p-kg').value);
+          const curWork = Number(sheet.querySelector('#set-work-p-kg').value);
+          if ((curRest === 1.0 || curRest === 1.25) && curRest === curWork) {
+            const preset = getProteinTierPreset('SEDENTARY', Number(sheet.querySelector('#set-adj').value) || 0);
+            sheet.querySelector('#set-rest-p-kg').value = String(preset.restPerKg);
+            sheet.querySelector('#set-work-p-kg').value = String(preset.workoutPerKg);
+            updateLiveCalculators();
+          }
+        }
+      });
+
       // Mode switcher
       sheet.querySelector('#set-macro-mode')?.addEventListener('change', (e) => {
         const isGkg = e.target.value === 'GRAMS_PER_KG';
         sheet.querySelector('#macro-gkg-fields').classList.toggle('hidden', !isGkg);
         sheet.querySelector('#macro-pct-fields').classList.toggle('hidden', isGkg);
+        updateLiveCalculators();
       });
 
       [
@@ -442,6 +525,16 @@ export function openSettingsModal({ onSaved }) {
         '#set-custom-bmr',
         '#set-activity-mult',
         '#set-bmr-floor',
+        '#set-high-bf-ref',
+        '#set-rest-p-kg',
+        '#set-work-p-kg',
+        '#set-fat-ratio',
+        '#set-rest-p-pct',
+        '#set-rest-f-pct',
+        '#set-rest-c-pct',
+        '#set-work-p-pct',
+        '#set-work-f-pct',
+        '#set-work-c-pct',
         '#set-target-weight',
         '#set-target-weeks',
         '#set-workout-goal',
@@ -1510,7 +1603,7 @@ export function openQuickFoodsModal({ targetDateIso, onAdded }) {
   });
 }
 
-function openQuickFoodEditModal({ onSaved }) {
+export function openQuickFoodEditModal({ onSaved }) {
   openModal({
     title: '➕ 新增常用食物',
     bodyHtml: `
@@ -1850,7 +1943,7 @@ export function openHomeWorkoutModal({ planResult, targetDateIso, onLogged }) {
 
 export function openNextMealModal({ recResult, targetDateIso, onLogged }) {
   openModal({
-    title: '✨ AI 下一餐推薦',
+    title: '✨ AI 缺口配餐建議',
     bodyHtml: `
       <div class="alert-box">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:4px;">

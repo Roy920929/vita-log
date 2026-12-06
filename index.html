@@ -18,59 +18,55 @@
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- Top App Bar -->
+    <!-- Compact Top Bar: Brand + Compact Date Switcher + Settings Gear -->
     <header class="app-header">
       <div class="header-inner">
         <div class="brand">
-          <img src="./icons/icon-180.png" alt="VITA log" class="brand-logo" width="34" height="34">
+          <img src="./icons/icon-180.png" alt="VITA log" class="brand-logo" width="30" height="30">
           <div class="brand-text">
             <h1 class="brand-title">VITA <span class="brand-accent">log</span></h1>
             <span id="app-version-badge" class="version-badge" aria-label="應用程式版本"></span>
-            <span id="offline-badge" class="offline-badge hidden">離線模式</span>
+            <span id="offline-badge" class="offline-badge hidden">離線</span>
           </div>
         </div>
-        <nav class="header-actions" aria-label="主要導覽">
-          <button type="button" id="btn-open-quickfoods" class="icon-btn" title="快速食物清單" aria-label="快速食物清單">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
-          </button>
-          <button type="button" id="btn-open-calibrations" class="icon-btn" title="AI 校準記憶庫" aria-label="AI 校準記憶庫">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a7 7 0 0 0-7 7c0 2.5 1.3 4.7 3.2 6l.8 2h6l.8-2c1.9-1.3 3.2-3.5 3.2-6a7 7 0 0 0-7-7z"/><path d="M9 21h6"/><path d="M10 17h4"/></svg>
-          </button>
-          <button type="button" id="btn-open-report" class="icon-btn" title="每日報表與備份" aria-label="每日報表與備份">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 16v-5"/><path d="M12 16V8"/><path d="M17 16v-8"/></svg>
-          </button>
+
+        <div class="header-right">
+          <div id="header-date-slot" class="header-date-slot"></div>
           <button type="button" id="btn-open-settings" class="icon-btn" title="個人設定與 API" aria-label="個人設定與 API">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </button>
-        </nav>
+        </div>
       </div>
     </header>
 
-    <!-- Main Responsive Content -->
-    <main class="main-grid" id="main-content">
-      <!-- Left Column (Desktop/Tablet) / Top Stack (Mobile) -->
-      <section class="col-left" aria-label="今日代謝與操作面板">
-        <!-- Date Switcher (shown at top on mobile via CSS order or shared top bar) -->
-        <div id="date-switcher-slot"></div>
+    <!-- Responsive 4-Tab Workspace (Bottom Tab Bar on Mobile, Left Sidebar on >=768px) -->
+    <div class="app-body">
+      <nav class="tab-nav" id="main-tab-nav" aria-label="主要分頁導覽" role="tablist">
+        <button type="button" class="tab-nav-btn active" data-tab="dashboard" role="tab" aria-selected="true">
+          <span class="tab-nav-icon" aria-hidden="true">🏠</span>
+          <span class="tab-nav-label">儀表板</span>
+        </button>
+        <button type="button" class="tab-nav-btn" data-tab="food" role="tab" aria-selected="false">
+          <span class="tab-nav-icon" aria-hidden="true">🍽️</span>
+          <span class="tab-nav-label">飲食明細</span>
+        </button>
+        <button type="button" class="tab-nav-btn" data-tab="activity" role="tab" aria-selected="false">
+          <span class="tab-nav-icon" aria-hidden="true">🔥</span>
+          <span class="tab-nav-label">運動喝水</span>
+        </button>
+        <button type="button" class="tab-nav-btn" data-tab="report" role="tab" aria-selected="false">
+          <span class="tab-nav-icon" aria-hidden="true">📊</span>
+          <span class="tab-nav-label">報表趨勢</span>
+        </button>
+      </nav>
 
-        <!-- Calorie & Macro Dashboard Card -->
-        <div id="budget-card-slot"></div>
-
-        <!-- AI 4-in-1 Quick Action Panel -->
-        <div id="ai-actions-slot"></div>
-
-        <!-- Water Tracker Card -->
-        <div id="water-card-slot"></div>
-
-        <!-- Workout & MET Catch-up Card -->
-        <div id="workout-card-slot"></div>
-      </section>
-
-      <!-- Right Column (Desktop/Tablet) / Bottom Stack (Mobile) -->
-      <section class="col-right" aria-label="飲食紀錄清單">
-        <div id="food-list-slot"></div>
-      </section>
-    </main>
+      <main class="tab-viewport" id="main-content">
+        <section id="tab-dashboard" class="tab-pane" aria-label="儀表板"></section>
+        <section id="tab-food" class="tab-pane hidden" aria-label="飲食明細"></section>
+        <section id="tab-activity" class="tab-pane hidden" aria-label="運動與喝水"></section>
+        <section id="tab-report" class="tab-pane hidden" aria-label="報表與趨勢"></section>
+      </main>
+    </div>
   </div>
 
   <!-- Hidden File Inputs for iOS Camera, Gallery, Fitness Screenshot, and JSON Restore -->
