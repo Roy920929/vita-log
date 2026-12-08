@@ -627,42 +627,66 @@ export function openShortcutPasteModal({
 
       nameInput?.addEventListener('change', persistShortcutName);
 
-      // For local .shortcut file, prevent Safari from rendering raw binary gibberish in a new tab:
-      // fetch as Blob and invoke native iOS Share Sheet (or Blob download fallback).
+      // For local .shortcut file: prefetch immediately when modal opens so clicking
+      // can synchronously invoke navigator.share() or Blob download inside the iOS user gesture
+      // without waiting on network fetch (prevents iOS Safari hanging / blocking async share).
       const installBtn = sheet.querySelector('#btn-install-ios-shortcut');
+      let prefetchedBlob = null;
+      let prefetchedFile = null;
+      let prefetchedBlobUrl = null;
+
       if (installBtn && isShortcutFile) {
-        installBtn.addEventListener('click', async (e) => {
-          e.preventDefault();
-          try {
-            const resp = await fetch(encodedShortcutHref, { cache: 'no-cache' });
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-            const blob = await resp.blob();
-            const file = new File([blob], 'VITA同步.shortcut', {
+        fetch(encodedShortcutHref, { cache: 'no-store' })
+          .then((resp) => (resp.ok ? resp.blob() : null))
+          .then((blob) => {
+            if (!blob) return;
+            prefetchedBlob = blob;
+            prefetchedFile = new File([blob], 'VITA同步.shortcut', {
               type: 'application/octet-stream'
             });
+            prefetchedBlobUrl = URL.createObjectURL(blob);
+          })
+          .catch(() => {
+            // Keep default <a download> fallback
+          });
 
-            if (navigator.canShare && navigator.canShare({ files: [file] })) {
-              await navigator.share({
-                files: [file],
+        installBtn.addEventListener('click', (e) => {
+          if (!prefetchedBlob) {
+            // Still fetching or failed: let native <a download> handle it immediately
+            return;
+          }
+          e.preventDefault();
+
+          // Synchronously call navigator.share FIRST (no await beforehand!)
+          if (prefetchedFile && navigator.canShare && navigator.canShare({ files: [prefetchedFile] })) {
+            navigator
+              .share({
+                files: [prefetchedFile],
                 title: 'VITA同步.shortcut'
+              })
+              .catch((err) => {
+                if (err && err.name === 'AbortError') return;
+                // Fallback to instant Blob download
+                if (prefetchedBlobUrl) {
+                  const a = document.createElement('a');
+                  a.href = prefetchedBlobUrl;
+                  a.download = 'VITA同步.shortcut';
+                  document.body.appendChild(a);
+                  a.click();
+                  setTimeout(() => a.remove(), 500);
+                }
               });
-              return;
-            }
+            return;
+          }
 
-            const blobUrl = URL.createObjectURL(blob);
+          if (prefetchedBlobUrl) {
             const a = document.createElement('a');
-            a.href = blobUrl;
+            a.href = prefetchedBlobUrl;
             a.download = 'VITA同步.shortcut';
             document.body.appendChild(a);
             a.click();
-            setTimeout(() => {
-              a.remove();
-              URL.revokeObjectURL(blobUrl);
-            }, 1500);
-            showToast('已觸發下載 VITA同步.shortcut，請至「檔案」App 點擊加入捷徑');
-          } catch (err) {
-            if (err && err.name === 'AbortError') return;
-            showToast('請長按「一鍵安裝 VITA 捷徑」按鈕並選「下載連結檔案」');
+            setTimeout(() => a.remove(), 500);
+            showToast('已下載 VITA同步.shortcut，請至「檔案」App 點擊加入捷徑');
           }
         });
       }
