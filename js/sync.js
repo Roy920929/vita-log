@@ -542,11 +542,12 @@ export function openShortcutPasteModal({
   const savedShortcutName = (profile.iosShortcutName || 'VITA同步').trim() || 'VITA同步';
   const shortcutUrl = DEFAULT_IOS_SHORTCUT_URL;
   const isShortcutFile = shortcutUrl.toLowerCase().endsWith('.shortcut');
+  const isExternalHttp = /^https?:\/\//i.test(shortcutUrl);
   const encodedShortcutHref = isShortcutFile ? encodeURI(shortcutUrl) : shortcutUrl;
   const installLinkAttrs = [
     `href="${escapeHtml(encodedShortcutHref)}"`,
     isShortcutFile ? 'download="VITA同步.shortcut"' : '',
-    'target="_blank" rel="noopener"'
+    isExternalHttp ? 'target="_blank" rel="noopener"' : ''
   ]
     .filter(Boolean)
     .join(' ');
@@ -565,7 +566,7 @@ export function openShortcutPasteModal({
             📲 一鍵安裝 VITA 捷徑
           </a>
           <div class="field-hint">
-            僅需安裝一次。在 iPhone Safari 下載後，點網址列藍色 <strong>↓「下載項目」</strong>（或開「檔案」App）點一下 <strong>VITA同步.shortcut</strong> → 按「<strong>加入捷徑</strong>」即可！
+            僅需安裝一次。點擊後請在 iOS 選單選「<strong>捷徑</strong>」或「<strong>儲存到檔案</strong>」（若開啟亂碼頁，請改為<strong>長按上方按鈕 → 下載連結檔案</strong>），再於「檔案」App 點一下 <strong>VITA同步.shortcut</strong> →「<strong>加入捷徑</strong>」。
           </div>
         </div>
 
@@ -625,6 +626,46 @@ export function openShortcutPasteModal({
       };
 
       nameInput?.addEventListener('change', persistShortcutName);
+
+      // For local .shortcut file, prevent Safari from rendering raw binary gibberish in a new tab:
+      // fetch as Blob and invoke native iOS Share Sheet (or Blob download fallback).
+      const installBtn = sheet.querySelector('#btn-install-ios-shortcut');
+      if (installBtn && isShortcutFile) {
+        installBtn.addEventListener('click', async (e) => {
+          e.preventDefault();
+          try {
+            const resp = await fetch(encodedShortcutHref, { cache: 'no-cache' });
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            const blob = await resp.blob();
+            const file = new File([blob], 'VITA同步.shortcut', {
+              type: 'application/octet-stream'
+            });
+
+            if (navigator.canShare && navigator.canShare({ files: [file] })) {
+              await navigator.share({
+                files: [file],
+                title: 'VITA同步.shortcut'
+              });
+              return;
+            }
+
+            const blobUrl = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = blobUrl;
+            a.download = 'VITA同步.shortcut';
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => {
+              a.remove();
+              URL.revokeObjectURL(blobUrl);
+            }, 1500);
+            showToast('已觸發下載 VITA同步.shortcut，請至「檔案」App 點擊加入捷徑');
+          } catch (err) {
+            if (err && err.name === 'AbortError') return;
+            showToast('請長按「一鍵安裝 VITA 捷徑」按鈕並選「下載連結檔案」');
+          }
+        });
+      }
 
       // Launch iOS Shortcut via shortcuts://run-shortcut?name=...
       sheet.querySelector('#btn-launch-ios-shortcut')?.addEventListener('click', () => {
