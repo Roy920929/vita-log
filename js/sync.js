@@ -3,6 +3,7 @@
 // ============================================================================
 
 import {
+  DEFAULT_IOS_SHORTCUT_URL,
   calculateCalorieBudget,
   calculateStepsKcal,
   formatOneDecimal,
@@ -11,6 +12,8 @@ import {
 } from './models.js';
 import { store } from './storage.js';
 import { escapeHtml, openModal, showToast } from './ui-helpers.js';
+
+export const PENDING_SHORTCUT_SYNC_KEY = 'vita_pending_shortcut_sync';
 
 function extractNumericValue(val) {
   if (val === null || val === undefined || val === '') return null;
@@ -525,35 +528,83 @@ export function openSyncConfirmModal({ syncData, targetDateIso, onSaved }) {
 }
 
 // ============================================================================
-// iOS Shortcut Clipboard Fallback Paste Modal + 1-Minute Setup Guide
+// iOS Shortcut One-Tap Install, Launcher, Clipboard Read & Fallback Paste Modal
 // ============================================================================
 
 export function openShortcutPasteModal({
   initialText = '',
   clipboardBlocked = false,
+  focusManualPaste = false,
   targetDateIso,
   onSaved
 }) {
+  const profile = store.getProfile();
+  const savedShortcutName = (profile.iosShortcutName || 'VITA同步').trim() || 'VITA同步';
+  const shortcutUrl = DEFAULT_IOS_SHORTCUT_URL;
+  const isShortcutFile = shortcutUrl.toLowerCase().endsWith('.shortcut');
+  const isExternalHttp = /^https?:\/\//i.test(shortcutUrl);
+  const installLinkAttrs = [
+    `href="${escapeHtml(shortcutUrl)}"`,
+    isShortcutFile ? 'download="VITA同步.shortcut"' : '',
+    isExternalHttp ? 'target="_blank" rel="noopener"' : ''
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   openModal({
     title: '📋 從 iOS 捷徑同步數據',
     bodyHtml: `
       <div style="display:flex;flex-direction:column;gap:12px;">
-        <div class="alert-box ${clipboardBlocked ? 'warn' : ''}">
+        <!-- Top: One-Tap Install VITA Shortcut -->
+        <div class="form-section">
+          <div class="form-section-title">
+            <span>初次使用：安裝官方簽章捷徑</span>
+            <span class="badge badge-ai">Apple 健康 / Garmin</span>
+          </div>
+          <a ${installLinkAttrs} class="btn btn-tonal btn-block" id="btn-install-ios-shortcut">
+            📲 一鍵安裝 VITA 捷徑
+          </a>
+          <div class="field-hint">
+            僅需安裝一次。捷徑會自動讀取「Apple 健康」今日步數與動態能量（Garmin Connect 寫入之數據亦相容）並複製到剪貼簿。
+          </div>
+        </div>
+
+        <!-- Primary Action: Launch Shortcut -->
+        <div class="form-section">
+          <div class="form-section-title">
+            <span>日常同步：一鍵喚醒執行</span>
+          </div>
+          <button type="button" class="btn btn-primary btn-block" id="btn-launch-ios-shortcut">
+            ⚡ 啟動 iOS 捷徑抓今日數據
+          </button>
+          <div class="shortcut-name-inline">
+            <label for="shortcut-name-input" class="field-hint" style="margin:0;white-space:nowrap;">捷徑名稱（可修改）：</label>
+            <input type="text" id="shortcut-name-input" value="${escapeHtml(savedShortcutName)}" placeholder="VITA同步">
+          </div>
+          <div class="field-hint">
+            執行完成返回 VITA log 後，畫面底部會自動彈出翡翠綠「一鍵匯入今日數據」浮動條。
+          </div>
+        </div>
+
+        <!-- Clipboard / Manual Paste Fallback -->
+        <div class="form-section">
+          <div class="form-section-title">
+            <span>剪貼簿匯入／手動貼上</span>
+            <button type="button" class="btn btn-tonal btn-xs" id="btn-sp-read-clipboard">📋 讀取剪貼簿</button>
+          </div>
           ${
             clipboardBlocked
-              ? 'iOS Safari 未自動授權剪貼簿（或剪貼簿目前無可解析數據）。請長按下方輸入框點選「貼上」，再按「解析並套用」。'
-              : '請貼上 iPhone 捷徑拷貝的 JSON 或中文關鍵字文字，系統將自動解析步數、活動消耗、總消耗與體重。'
+              ? `<div class="alert-box warn">iOS Safari 未自動授權剪貼簿（或剪貼簿目前無可解析數據）。請長按下方輸入框點選「貼上」，再按「✨ 套用並確認」。</div>`
+              : ''
           }
+          <div class="field">
+            <label for="shortcut-paste-input">貼上捷徑輸出文字（支援 JSON 或中文鍵值行）</label>
+            <textarea id="shortcut-paste-input" rows="4" placeholder='範例 1：{"steps":8500,"activeKcal":320}&#10;範例 2：&#10;步數: 8500&#10;活動熱量: 320'>${escapeHtml(initialText)}</textarea>
+          </div>
+          <div id="shortcut-parse-status" class="field-hint"></div>
         </div>
 
-        <div class="field">
-          <label for="shortcut-paste-input">貼上捷徑輸出文字（支援 JSON 或中文鍵值行）</label>
-          <textarea id="shortcut-paste-input" rows="5" placeholder='範例 1：{"steps":8500,"activeKcal":320,"totalKcal":2150,"weight":72.5}&#10;範例 2：&#10;步數: 8500&#10;活動熱量: 320&#10;體重: 72.5'>${escapeHtml(initialText)}</textarea>
-        </div>
-
-        <div id="shortcut-parse-status" class="field-hint"></div>
-
-        ${renderShortcutGuideAccordion(true)}
+        ${renderShortcutGuideAccordion(false)}
       </div>
     `,
     footerHtml: `
@@ -561,8 +612,49 @@ export function openShortcutPasteModal({
       <button type="button" class="btn btn-primary" id="btn-sp-apply">✨ 套用並確認</button>
     `,
     onMount: ({ sheet, close }) => {
+      const nameInput = sheet.querySelector('#shortcut-name-input');
       const textarea = sheet.querySelector('#shortcut-paste-input');
       const statusEl = sheet.querySelector('#shortcut-parse-status');
+
+      const persistShortcutName = () => {
+        const clean = nameInput?.value.trim() || 'VITA同步';
+        if (clean !== store.getProfile().iosShortcutName) {
+          store.saveProfile({ iosShortcutName: clean });
+        }
+        return clean;
+      };
+
+      nameInput?.addEventListener('change', persistShortcutName);
+
+      // Launch iOS Shortcut via shortcuts://run-shortcut?name=...
+      sheet.querySelector('#btn-launch-ios-shortcut')?.addEventListener('click', () => {
+        const targetName = persistShortcutName();
+        try {
+          sessionStorage.setItem(PENDING_SHORTCUT_SYNC_KEY, Date.now().toString());
+        } catch {
+          // Ignore sessionStorage restrictions
+        }
+        close();
+        window.location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(targetName)}`;
+      });
+
+      const openParsedConfirm = (parsed, summaryLabel) => {
+        close();
+        openSyncConfirmModal({
+          syncData: {
+            sourceApp: 'iOS 捷徑',
+            summary: summaryLabel,
+            steps: parsed.steps,
+            activeKcal: parsed.activeKcal,
+            totalKcal: parsed.totalKcal,
+            weightKg: parsed.weightKg,
+            workouts: parsed.workouts,
+            syncSource: 'SHORTCUT'
+          },
+          targetDateIso,
+          onSaved
+        });
+      };
 
       const updateParseHint = () => {
         const parsed = parseShortcutSyncText(textarea.value);
@@ -582,6 +674,40 @@ export function openShortcutPasteModal({
         statusEl.innerHTML = `<span style="color:var(--primary-bright);font-weight:600;">✅ 即時解析預覽：${escapeHtml(parts.join('・'))}</span>`;
       };
 
+      // Synchronous clipboard read on user gesture (NO await before navigator.clipboard.readText)
+      sheet.querySelector('#btn-sp-read-clipboard')?.addEventListener('click', () => {
+        const readPromise =
+          navigator.clipboard && typeof navigator.clipboard.readText === 'function'
+            ? navigator.clipboard.readText()
+            : Promise.reject(new Error('Clipboard unavailable'));
+
+        readPromise
+          .then((clipText) => {
+            const text = String(clipText || '').trim();
+            if (!text) {
+              textarea?.focus();
+              showToast('剪貼簿目前為空，請先啟動捷徑或手動貼上');
+              return;
+            }
+            const parsed = parseShortcutSyncText(text);
+            if (parsed.hasAnyData) {
+              openParsedConfirm(
+                parsed,
+                `已自動讀取剪貼簿（${parsed.formatDetected === 'JSON' ? 'JSON 格式' : '中文關鍵字格式'}）`
+              );
+            } else {
+              textarea.value = text;
+              updateParseHint();
+              textarea?.focus();
+              showToast('未偵測到有效數值，請確認貼上內容');
+            }
+          })
+          .catch(() => {
+            textarea?.focus();
+            showToast('剪貼簿權限未允許，請長按下方輸入框手動貼上');
+          });
+      });
+
       textarea?.addEventListener('input', updateParseHint);
       sheet.querySelector('#btn-sp-cancel')?.addEventListener('click', close);
 
@@ -591,24 +717,20 @@ export function openShortcutPasteModal({
           showToast('無法解析貼上內容，請確認包含步數、活動熱量或 JSON 欄位');
           return;
         }
-        close();
-        openSyncConfirmModal({
-          syncData: {
-            sourceApp: 'iOS 捷徑',
-            summary: `已從剪貼簿文字解析（${parsed.formatDetected === 'JSON' ? 'JSON 格式' : '中文關鍵字格式'}）`,
-            steps: parsed.steps,
-            activeKcal: parsed.activeKcal,
-            totalKcal: parsed.totalKcal,
-            weightKg: parsed.weightKg,
-            workouts: parsed.workouts,
-            syncSource: 'SHORTCUT'
-          },
-          targetDateIso,
-          onSaved
-        });
+        openParsedConfirm(
+          parsed,
+          `已從剪貼簿文字解析（${parsed.formatDetected === 'JSON' ? 'JSON 格式' : '中文關鍵字格式'}）`
+        );
       });
 
       updateParseHint();
+
+      if ((focusManualPaste || clipboardBlocked) && textarea) {
+        setTimeout(() => {
+          textarea.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          textarea.focus();
+        }, 80);
+      }
     }
   });
 }

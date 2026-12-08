@@ -2,9 +2,11 @@
 // VITA log — Domain Models, BMR/Weight Goal Math, Macro Budget & Date Helpers
 // ============================================================================
 
-export const APP_VERSION = 'v3.0';
+export const APP_VERSION = 'v3.1';
 
 export const DEFAULT_MODEL_ID = 'gemini-3.5-flash-lite';
+
+export const DEFAULT_IOS_SHORTCUT_URL = './assets/VITA同步.shortcut';
 
 export const PRIORITY_MODELS = [
   'gemini-3.5-flash-lite',
@@ -118,7 +120,8 @@ export const DEFAULT_PROFILE = {
   workoutCarbsPercent: 40,
   workoutDayThresholdKcal: 250,
   dailyWaterGoalMl: 2500,
-  dietaryPreferences: '減脂高蛋白、台灣外食與超商友善、少油炸少含糖飲料'
+  dietaryPreferences: '減脂高蛋白、台灣外食與超商友善、少油炸少含糖飲料',
+  iosShortcutName: 'VITA同步'
 };
 
 export function clamp(val, min, max) {

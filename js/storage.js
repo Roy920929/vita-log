@@ -87,7 +87,7 @@ class VitaStore {
 
   saveProfile(profile) {
     const prevWeight = Number(this.data.profile?.weightKg) || null;
-    this.data.profile = { ...DEFAULT_PROFILE, ...profile };
+    this.data.profile = { ...DEFAULT_PROFILE, ...this.data.profile, ...profile };
     const nextWeight = Number(this.data.profile.weightKg);
     const todayIso = getTodayIso();
     if (

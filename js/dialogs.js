@@ -291,6 +291,10 @@ export function openSettingsModal({ onSaved }) {
           <label for="set-pref">下一餐推薦參考偏好</label>
           <textarea id="set-pref" rows="2">${escapeHtml(profile.dietaryPreferences || '')}</textarea>
         </div>
+        <div class="field">
+          <label for="set-ios-shortcut-name">iOS 捷徑名稱（預設 VITA同步）</label>
+          <input type="text" id="set-ios-shortcut-name" placeholder="VITA同步" value="${escapeHtml(profile.iosShortcutName || 'VITA同步')}">
+        </div>
       </div>
 
       <!-- App Version Info -->
@@ -350,7 +354,8 @@ export function openSettingsModal({ onSaved }) {
               ? fatRatioVal
               : clamp(Number(sheet.querySelector('#set-work-f-pct').value) || 25, 10, 60),
           workoutCarbsPercent: clamp(Number(sheet.querySelector('#set-work-c-pct').value) || 40, 5, 75),
-          dietaryPreferences: sheet.querySelector('#set-pref').value.trim()
+          dietaryPreferences: sheet.querySelector('#set-pref').value.trim(),
+          iosShortcutName: sheet.querySelector('#set-ios-shortcut-name')?.value.trim() || 'VITA同步'
         };
       };
 

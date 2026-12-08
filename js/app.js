@@ -26,6 +26,7 @@ import {
   recommendNextMeal
 } from './gemini.js';
 import {
+  PENDING_SHORTCUT_SYNC_KEY,
   openShortcutPasteModal,
   openSyncConfirmModal,
   parseShortcutSyncText,
@@ -1095,56 +1096,14 @@ function renderActivityTab({ budget, profile, workouts, snapshot, waterMl, water
     }
   });
 
-  // Track B: iOS Shortcut Clipboard Sync (MUST call navigator.clipboard.readText() synchronously FIRST!)
+  // Track B: iOS Shortcut Sync Modal (One-Tap Install, Launch Shortcut & Clipboard Import)
   container.querySelector('#btn-sync-shortcut')?.addEventListener('click', () => {
-    if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
-      navigator.clipboard
-        .readText()
-        .then((clipText) => {
-          const text = String(clipText || '').trim();
-          if (text) {
-            const parsed = parseShortcutSyncText(text);
-            if (parsed.hasAnyData) {
-              openSyncConfirmModal({
-                syncData: {
-                  sourceApp: 'iOS 捷徑',
-                  summary: `已自動讀取剪貼簿（${parsed.formatDetected === 'JSON' ? 'JSON 格式' : '中文關鍵字格式'}）`,
-                  steps: parsed.steps,
-                  activeKcal: parsed.activeKcal,
-                  totalKcal: parsed.totalKcal,
-                  weightKg: parsed.weightKg,
-                  workouts: parsed.workouts,
-                  syncSource: 'SHORTCUT'
-                },
-                targetDateIso: state.selectedDateIso,
-                onSaved: renderAll
-              });
-              return;
-            }
-          }
-          openShortcutPasteModal({
-            initialText: text,
-            clipboardBlocked: false,
-            targetDateIso: state.selectedDateIso,
-            onSaved: renderAll
-          });
-        })
-        .catch(() => {
-          openShortcutPasteModal({
-            initialText: '',
-            clipboardBlocked: true,
-            targetDateIso: state.selectedDateIso,
-            onSaved: renderAll
-          });
-        });
-    } else {
-      openShortcutPasteModal({
-        initialText: '',
-        clipboardBlocked: true,
-        targetDateIso: state.selectedDateIso,
-        onSaved: renderAll
-      });
-    }
+    openShortcutPasteModal({
+      initialText: '',
+      clipboardBlocked: false,
+      targetDateIso: state.selectedDateIso,
+      onSaved: renderAll
+    });
   });
 
   container.querySelector('#btn-sync-edit')?.addEventListener('click', () => {
@@ -1492,6 +1451,118 @@ function registerServiceWorker() {
 }
 
 // ============================================================================
+// iOS Shortcut Return Auto-Banner & One-Tap Clipboard Import
+// ============================================================================
+
+const SHORTCUT_RETURN_WINDOW_MS = 3 * 60 * 1000;
+
+function dismissShortcutReturnBanner() {
+  const root = document.getElementById('shortcut-return-banner-root');
+  if (root) root.innerHTML = '';
+}
+
+function showShortcutReturnBanner() {
+  const root = document.getElementById('shortcut-return-banner-root');
+  if (!root) return;
+
+  root.innerHTML = `
+    <div class="shortcut-return-banner" role="region" aria-label="iOS 捷徑返回匯入提示">
+      <button type="button" class="shortcut-banner-action" id="btn-shortcut-banner-import">
+        <span>⚡ 已從 iOS 捷徑返回，點此一鍵匯入今日數據</span>
+      </button>
+      <button type="button" class="shortcut-banner-close" id="btn-shortcut-banner-close" aria-label="關閉">&times;</button>
+    </div>
+  `;
+
+  root.querySelector('#btn-shortcut-banner-close')?.addEventListener('click', dismissShortcutReturnBanner);
+
+  // CRITICAL: Synchronously invoke navigator.clipboard.readText() as the VERY FIRST
+  // call inside the click handler (zero await beforehand) for iOS Safari user-gesture rules.
+  root.querySelector('#btn-shortcut-banner-import')?.addEventListener('click', () => {
+    const readPromise =
+      navigator.clipboard && typeof navigator.clipboard.readText === 'function'
+        ? navigator.clipboard.readText()
+        : Promise.reject(new Error('Clipboard API unavailable'));
+
+    dismissShortcutReturnBanner();
+
+    readPromise
+      .then((clipText) => {
+        const text = String(clipText || '').trim();
+        if (text) {
+          const parsed = parseShortcutSyncText(text);
+          if (parsed.hasAnyData) {
+            openSyncConfirmModal({
+              syncData: {
+                sourceApp: 'iOS 捷徑',
+                summary: `已自動讀取剪貼簿（${parsed.formatDetected === 'JSON' ? 'JSON 格式' : '中文關鍵字格式'}）`,
+                steps: parsed.steps,
+                activeKcal: parsed.activeKcal,
+                totalKcal: parsed.totalKcal,
+                weightKg: parsed.weightKg,
+                workouts: parsed.workouts,
+                syncSource: 'SHORTCUT'
+              },
+              targetDateIso: state.selectedDateIso,
+              onSaved: renderAll
+            });
+            return;
+          }
+        }
+        openShortcutPasteModal({
+          initialText: text,
+          clipboardBlocked: true,
+          focusManualPaste: true,
+          targetDateIso: state.selectedDateIso,
+          onSaved: renderAll
+        });
+      })
+      .catch(() => {
+        openShortcutPasteModal({
+          initialText: '',
+          clipboardBlocked: true,
+          focusManualPaste: true,
+          targetDateIso: state.selectedDateIso,
+          onSaved: renderAll
+        });
+      });
+  });
+}
+
+function checkPendingShortcutReturn() {
+  let rawTs = null;
+  try {
+    rawTs = sessionStorage.getItem(PENDING_SHORTCUT_SYNC_KEY);
+  } catch {
+    return;
+  }
+  if (!rawTs) return;
+
+  const elapsed = Date.now() - Number(rawTs);
+  try {
+    sessionStorage.removeItem(PENDING_SHORTCUT_SYNC_KEY);
+  } catch {
+    // Ignore storage removal errors
+  }
+
+  if (Number.isFinite(elapsed) && elapsed >= 0 && elapsed <= SHORTCUT_RETURN_WINDOW_MS) {
+    showShortcutReturnBanner();
+  }
+}
+
+function wireShortcutReturnListener() {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      checkPendingShortcutReturn();
+    }
+  });
+  window.addEventListener('focus', () => {
+    checkPendingShortcutReturn();
+  });
+  checkPendingShortcutReturn();
+}
+
+// ============================================================================
 // Boot
 // ============================================================================
 
@@ -1501,6 +1572,7 @@ function boot() {
   wireGlobalControls();
   wireFileInputs();
   wireOfflineIndicator();
+  wireShortcutReturnListener();
   registerServiceWorker();
   renderAll();
 }
