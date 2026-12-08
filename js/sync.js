@@ -542,11 +542,11 @@ export function openShortcutPasteModal({
   const savedShortcutName = (profile.iosShortcutName || 'VITA同步').trim() || 'VITA同步';
   const shortcutUrl = DEFAULT_IOS_SHORTCUT_URL;
   const isShortcutFile = shortcutUrl.toLowerCase().endsWith('.shortcut');
-  const isExternalHttp = /^https?:\/\//i.test(shortcutUrl);
+  const encodedShortcutHref = isShortcutFile ? encodeURI(shortcutUrl) : shortcutUrl;
   const installLinkAttrs = [
-    `href="${escapeHtml(shortcutUrl)}"`,
+    `href="${escapeHtml(encodedShortcutHref)}"`,
     isShortcutFile ? 'download="VITA同步.shortcut"' : '',
-    isExternalHttp ? 'target="_blank" rel="noopener"' : ''
+    'target="_blank" rel="noopener"'
   ]
     .filter(Boolean)
     .join(' ');
@@ -565,7 +565,7 @@ export function openShortcutPasteModal({
             📲 一鍵安裝 VITA 捷徑
           </a>
           <div class="field-hint">
-            僅需安裝一次。捷徑會自動讀取「Apple 健康」今日步數與動態能量（Garmin Connect 寫入之數據亦相容）並複製到剪貼簿。
+            僅需安裝一次。在 iPhone Safari 下載後，點網址列藍色 <strong>↓「下載項目」</strong>（或開「檔案」App）點一下 <strong>VITA同步.shortcut</strong> → 按「<strong>加入捷徑</strong>」即可！
           </div>
         </div>
 

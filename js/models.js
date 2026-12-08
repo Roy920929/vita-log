@@ -2,7 +2,7 @@
 // VITA log — Domain Models, BMR/Weight Goal Math, Macro Budget & Date Helpers
 // ============================================================================
 
-export const APP_VERSION = 'v3.2';
+export const APP_VERSION = 'v3.3';
 
 export const DEFAULT_MODEL_ID = 'gemini-3.5-flash-lite';
 

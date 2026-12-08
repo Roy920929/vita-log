@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vita-log-pwa-v3.2';
+const CACHE_NAME = 'vita-log-pwa-v3.3';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -77,6 +77,14 @@ self.addEventListener('fetch', (event) => {
 
   // Never cache external API calls (e.g. Gemini API)
   if (url.origin !== self.location.origin) {
+    return;
+  }
+
+  // Binary .shortcut downloads: ALWAYS pass directly to network (never treat as HTML navigation!)
+  if (/\.shortcut$/i.test(url.pathname)) {
+    event.respondWith(
+      fetch(request, { cache: 'no-cache' }).catch(() => caches.match(request))
+    );
     return;
   }
 
