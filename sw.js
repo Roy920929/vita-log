@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vita-log-pwa-v3.4';
+const CACHE_NAME = 'vita-log-pwa-v3.5';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -19,15 +19,10 @@ const APP_SHELL_ASSETS = [
   './js/report.js'
 ];
 
-// Optional static assets (e.g. cloud-signed iOS shortcut) that must NOT block SW install if missing
-const OPTIONAL_ASSETS = [
-  './assets/VITA同步.shortcut'
-];
-
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      await Promise.all(
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
         APP_SHELL_ASSETS.map((asset) =>
           fetch(asset, { cache: 'no-cache' })
             .then((resp) => {
@@ -38,20 +33,8 @@ self.addEventListener('install', (event) => {
             })
             .catch(() => cache.add(asset))
         )
-      );
-      await Promise.allSettled(
-        OPTIONAL_ASSETS.map(async (asset) => {
-          try {
-            const resp = await fetch(asset, { cache: 'no-cache' });
-            if (resp && resp.ok) {
-              await cache.put(asset, resp.clone());
-            }
-          } catch {
-            // Gracefully skip if signed shortcut file has not been generated yet
-          }
-        })
-      );
-    })
+      )
+    )
   );
   self.skipWaiting();
 });
@@ -80,11 +63,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Binary .shortcut downloads: ALWAYS pass directly to network (never treat as HTML navigation!)
+  // Binary .shortcut downloads: strictly Network-Only so users NEVER get a stale cached shortcut
   if (/\.shortcut$/i.test(url.pathname)) {
-    event.respondWith(
-      fetch(request, { cache: 'no-cache' }).catch(() => caches.match(request))
-    );
+    event.respondWith(fetch(request, { cache: 'no-store' }));
     return;
   }
 

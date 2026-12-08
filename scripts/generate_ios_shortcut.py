@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """
-Generate an unsigned binary plist Apple Shortcut (.shortcut) for VITA log.
+Generate an unsigned binary plist Apple Shortcut (.shortcut) for VITA log
+localized for Traditional Chinese iOS HealthKit.
 
-Actions:
-1. Find Health Samples: Step Count (Start Date is Today) -> Calculate Statistics (Sum)
-2. Find Health Samples: Active Energy (Start Date is Today) -> Calculate Statistics (Sum)
-3. Dictionary: { "steps": <Step Sum>, "activeKcal": <Active Energy Sum> }
-4. Copy Dictionary to Clipboard
+Strictly 6 actions (no trailing output action):
+1. Find Health Samples: 步數 (Start Date is Today)
+2. Calculate Statistics (Sum) -> steps sum
+3. Find Health Samples: 動態能量 (Start Date is Today)
+4. Calculate Statistics (Sum) -> activeKcal sum
+5. Dictionary: { "steps": <steps sum>, "activeKcal": <activeKcal sum> }
+6. Copy Dictionary to Clipboard
 
 Usage:
     python3 scripts/generate_ios_shortcut.py /tmp/unsigned.shortcut
@@ -18,43 +21,31 @@ import sys
 import uuid
 
 
-def _make_health_today_query(sample_type: str, unit: str, action_uuid: str) -> dict:
+def _make_today_start_date_filter() -> dict:
+    return {
+        "Value": {
+            "WFActionParameterFilterPrefix": 1,
+            "WFActionParameterFilterTemplates": [
+                {
+                    "Operator": 1003,
+                    "Property": "Start Date",
+                    "Removable": True,
+                    "Values": {"Unit": 16},
+                }
+            ],
+        },
+        "WFSerializationType": "WFContentPredicateTableTemplate",
+    }
+
+
+def _make_health_today_query(sample_type: str, action_uuid: str) -> dict:
     return {
         "WFWorkflowActionIdentifier": "is.workflow.actions.filter.health.quantity",
         "WFWorkflowActionParameters": {
             "UUID": action_uuid,
-            "WFContentItemFilter": {
-                "Value": {
-                    "WFActionParameterFilterPrefix": 1,
-                    "WFContentPredicateBoundedDate": False,
-                    "WFActionParameterFilterTemplates": [
-                        {
-                            "Operator": 4,
-                            "Property": "Type",
-                            "Removable": False,
-                            "Values": {
-                                "Enumeration": {
-                                    "Value": sample_type,
-                                    "WFSerializationType": "WFStringSubstitutableState",
-                                }
-                            },
-                        },
-                        {
-                            "Operator": 1002,
-                            "Property": "Start Date",
-                            "Removable": True,
-                            "Values": {
-                                "Unit": 16,
-                            },
-                        },
-                    ],
-                },
-                "WFSerializationType": "WFContentPredicateTableTemplate",
-            },
-            "WFContentItemSortOrder": "Oldest First",
-            "WFContentItemSortProperty": "Start Date",
-            "WFHKSampleFilteringGroupBy": "None",
-            "WFHKSampleFilteringUnit": unit,
+            "WFContentItemClass": "WFHKSampleContentItem",
+            "WFHKSampleFilteringType": sample_type,
+            "WFContentItemFilter": _make_today_start_date_filter(),
         },
     }
 
@@ -65,9 +56,9 @@ def _make_sum_statistics(source_uuid: str, action_uuid: str) -> dict:
         "WFWorkflowActionParameters": {
             "UUID": action_uuid,
             "WFStatisticsOperation": "Sum",
-            "Input": {
+            "WFInput": {
                 "Value": {
-                    "OutputName": "Health Samples",
+                    "OutputName": "健康樣本",
                     "OutputUUID": source_uuid,
                     "Type": "ActionOutput",
                 },
@@ -91,7 +82,7 @@ def _make_dict_number_item(key: str, source_uuid: str) -> dict:
             "Value": {
                 "attachmentsByRange": {
                     "{0, 1}": {
-                        "OutputName": "Statistics",
+                        "OutputName": "統計資料",
                         "OutputUUID": source_uuid,
                         "Type": "ActionOutput",
                     }
@@ -104,43 +95,45 @@ def _make_dict_number_item(key: str, source_uuid: str) -> dict:
 
 
 def build_vita_shortcut_plist() -> dict:
-    steps_query_uuid = str(uuid.uuid4()).upper()
-    steps_sum_uuid = str(uuid.uuid4()).upper()
-    energy_query_uuid = str(uuid.uuid4()).upper()
-    energy_sum_uuid = str(uuid.uuid4()).upper()
-    dict_uuid = str(uuid.uuid4()).upper()
+    uuid_step_query = str(uuid.uuid4()).upper()
+    uuid_step_sum = str(uuid.uuid4()).upper()
+    uuid_kcal_query = str(uuid.uuid4()).upper()
+    uuid_kcal_sum = str(uuid.uuid4()).upper()
+    uuid_dict = str(uuid.uuid4()).upper()
 
     actions = [
-        # 1. Today's Step Count -> Sum
-        _make_health_today_query("Step Count", "count", steps_query_uuid),
-        _make_sum_statistics(steps_query_uuid, steps_sum_uuid),
-        # 2. Today's Active Energy -> Sum
-        _make_health_today_query("Active Energy", "kcal", energy_query_uuid),
-        _make_sum_statistics(energy_query_uuid, energy_sum_uuid),
-        # 3. Dictionary { steps, activeKcal }
+        # 1. Query today's steps (步數)
+        _make_health_today_query("步數", uuid_step_query),
+        # 2. Sum today's steps
+        _make_sum_statistics(uuid_step_query, uuid_step_sum),
+        # 3. Query today's active energy (動態能量)
+        _make_health_today_query("動態能量", uuid_kcal_query),
+        # 4. Sum today's active energy
+        _make_sum_statistics(uuid_kcal_query, uuid_kcal_sum),
+        # 5. Build JSON dictionary { steps, activeKcal }
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.dictionary",
             "WFWorkflowActionParameters": {
-                "UUID": dict_uuid,
+                "UUID": uuid_dict,
                 "WFItems": {
                     "Value": {
                         "WFDictionaryFieldValueItems": [
-                            _make_dict_number_item("steps", steps_sum_uuid),
-                            _make_dict_number_item("activeKcal", energy_sum_uuid),
+                            _make_dict_number_item("steps", uuid_step_sum),
+                            _make_dict_number_item("activeKcal", uuid_kcal_sum),
                         ]
                     },
                     "WFSerializationType": "WFDictionaryFieldValue",
                 },
             },
         },
-        # 4. Copy to Clipboard
+        # 6. Copy dictionary to clipboard (no trailing output action)
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.setclipboard",
             "WFWorkflowActionParameters": {
                 "WFInput": {
                     "Value": {
-                        "OutputName": "Dictionary",
-                        "OutputUUID": dict_uuid,
+                        "OutputName": "詞典",
+                        "OutputUUID": uuid_dict,
                         "Type": "ActionOutput",
                     },
                     "WFSerializationType": "WFTextTokenAttachment",
