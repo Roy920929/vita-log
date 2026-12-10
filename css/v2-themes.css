@@ -1,0 +1,778 @@
+/* ==========================================================================
+   VITA log v2.0.0 — Multi-Theme System, Layout Densities & New Components
+   ========================================================================== */
+
+/* ---------- 1. Four Curated Themes (Zero Flashy Gradients, Crisp Contrast) ---------- */
+
+:root,
+:root[data-theme="emerald-dark"] {
+  --bg: #0b1411;
+  --bg-elevated: #101d18;
+  --surface: #13221d;
+  --surface-2: #192d26;
+  --surface-3: #213a31;
+  --surface-hero: #13221d;
+  --header-bg: rgba(11, 20, 17, 0.92);
+  --tabbar-bg: rgba(11, 20, 17, 0.95);
+  --border: rgba(52, 211, 153, 0.14);
+  --border-strong: rgba(52, 211, 153, 0.30);
+
+  --primary: #10b981;
+  --primary-bright: #34d399;
+  --primary-dark: #059669;
+  --on-primary: #032217;
+  --primary-soft: rgba(16, 185, 129, 0.14);
+  --primary-glow: rgba(16, 185, 129, 0.22);
+
+  --text: #ecfdf5;
+  --text-secondary: #b7cfc4;
+  --text-muted: #7f9b8f;
+
+  --track-bg: rgba(255, 255, 255, 0.09);
+  --stat-bg: rgba(255, 255, 255, 0.03);
+  --backdrop-bg: rgba(4, 10, 8, 0.78);
+  --toast-bg: #132820;
+  --toast-text: #ecfdf5;
+
+  --water: #38bdf8;
+  --water-soft: rgba(56, 189, 248, 0.14);
+  --protein: #34d399;
+  --fat: #fbbf24;
+  --carbs: #60a5fa;
+
+  --warning: #fb923c;
+  --warning-soft: rgba(251, 146, 60, 0.15);
+  --warning-text: #ffedd5;
+  --danger: #f87171;
+  --danger-strong: #ef4444;
+  --danger-soft: rgba(239, 68, 68, 0.16);
+  --danger-text: #fee2e2;
+  --shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
+}
+
+:root[data-theme="clean-light"] {
+  --bg: #f6f8f7;
+  --bg-elevated: #eef2f0;
+  --surface: #ffffff;
+  --surface-2: #f1f5f3;
+  --surface-3: #e5ece8;
+  --surface-hero: #ffffff;
+  --header-bg: rgba(246, 248, 247, 0.92);
+  --tabbar-bg: rgba(255, 255, 255, 0.95);
+  --border: rgba(15, 31, 24, 0.10);
+  --border-strong: rgba(5, 150, 105, 0.32);
+
+  --primary: #059669;
+  --primary-bright: #047857;
+  --primary-dark: #065f46;
+  --on-primary: #ffffff;
+  --primary-soft: rgba(5, 150, 105, 0.10);
+  --primary-glow: rgba(5, 150, 105, 0.18);
+
+  --text: #0f1f18;
+  --text-secondary: #374c43;
+  --text-muted: #5d746a;
+
+  --track-bg: rgba(15, 31, 24, 0.10);
+  --stat-bg: rgba(15, 31, 24, 0.03);
+  --backdrop-bg: rgba(15, 31, 24, 0.45);
+  --toast-bg: #0f1f18;
+  --toast-text: #ffffff;
+
+  --water: #0284c7;
+  --water-soft: rgba(2, 132, 199, 0.11);
+  --protein: #059669;
+  --fat: #d97706;
+  --carbs: #2563eb;
+
+  --warning: #c2410c;
+  --warning-soft: rgba(234, 88, 12, 0.11);
+  --warning-text: #7c2d12;
+  --danger: #dc2626;
+  --danger-strong: #b91c1c;
+  --danger-soft: rgba(220, 38, 38, 0.10);
+  --danger-text: #7f1d1d;
+  --shadow: 0 4px 16px rgba(15, 31, 24, 0.07);
+}
+
+:root[data-theme="midnight-slate"] {
+  --bg: #090a0f;
+  --bg-elevated: #10131b;
+  --surface: #151821;
+  --surface-2: #1c202c;
+  --surface-3: #252b3b;
+  --surface-hero: #151821;
+  --header-bg: rgba(9, 10, 15, 0.92);
+  --tabbar-bg: rgba(15, 18, 27, 0.96);
+  --border: rgba(148, 163, 184, 0.14);
+  --border-strong: rgba(56, 189, 248, 0.36);
+
+  --primary: #38bdf8;
+  --primary-bright: #7dd3fc;
+  --primary-dark: #0284c7;
+  --on-primary: #061624;
+  --primary-soft: rgba(56, 189, 248, 0.14);
+  --primary-glow: rgba(56, 189, 248, 0.22);
+
+  --text: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #8494aa;
+
+  --track-bg: rgba(241, 245, 249, 0.10);
+  --stat-bg: rgba(255, 255, 255, 0.03);
+  --backdrop-bg: rgba(3, 5, 10, 0.80);
+  --toast-bg: #1e293b;
+  --toast-text: #f8fafc;
+
+  --water: #38bdf8;
+  --water-soft: rgba(56, 189, 248, 0.14);
+  --protein: #34d399;
+  --fat: #fbbf24;
+  --carbs: #818cf8;
+
+  --warning: #fb923c;
+  --warning-soft: rgba(251, 146, 60, 0.15);
+  --warning-text: #ffedd5;
+  --danger: #f87171;
+  --danger-strong: #ef4444;
+  --danger-soft: rgba(239, 68, 68, 0.16);
+  --danger-text: #fee2e2;
+  --shadow: 0 6px 22px rgba(0, 0, 0, 0.45);
+}
+
+:root[data-theme="warm-sand"] {
+  --bg: #f3efe6;
+  --bg-elevated: #e9e3d5;
+  --surface: #fcfbf7;
+  --surface-2: #f1ece0;
+  --surface-3: #e6dfd0;
+  --surface-hero: #fcfbf7;
+  --header-bg: rgba(243, 239, 230, 0.93);
+  --tabbar-bg: rgba(252, 251, 247, 0.96);
+  --border: rgba(68, 58, 42, 0.12);
+  --border-strong: rgba(77, 124, 15, 0.34);
+
+  --primary: #4d7c0f;
+  --primary-bright: #3f6212;
+  --primary-dark: #365314;
+  --on-primary: #fcfbf7;
+  --primary-soft: rgba(77, 124, 15, 0.11);
+  --primary-glow: rgba(77, 124, 15, 0.18);
+
+  --text: #26231d;
+  --text-secondary: #524b3f;
+  --text-muted: #7b7263;
+
+  --track-bg: rgba(38, 35, 29, 0.10);
+  --stat-bg: rgba(38, 35, 29, 0.035);
+  --backdrop-bg: rgba(38, 35, 29, 0.48);
+  --toast-bg: #26231d;
+  --toast-text: #fcfbf7;
+
+  --water: #0369a1;
+  --water-soft: rgba(3, 105, 161, 0.11);
+  --protein: #4d7c0f;
+  --fat: #b45309;
+  --carbs: #1d4ed8;
+
+  --warning: #b45309;
+  --warning-soft: rgba(180, 83, 9, 0.12);
+  --warning-text: #78350f;
+  --danger: #b91c1c;
+  --danger-strong: #991b1b;
+  --danger-soft: rgba(185, 28, 28, 0.11);
+  --danger-text: #7f1d1d;
+  --shadow: 0 4px 16px rgba(68, 58, 42, 0.08);
+}
+
+/* ---------- 2. Semantic Variable Overrides for All 4 Themes ---------- */
+
+.app-shell {
+  background: var(--bg);
+}
+
+.app-header {
+  background: var(--header-bg);
+}
+
+.card-hero {
+  background: var(--surface-hero);
+  border-color: var(--border-strong);
+}
+
+.tab-nav {
+  background: var(--tabbar-bg);
+}
+
+.modal-backdrop,
+.loading-overlay {
+  background: var(--backdrop-bg);
+}
+
+.btn-primary,
+.hero-camera-btn {
+  background: var(--primary);
+  color: var(--on-primary);
+  box-shadow: 0 4px 14px var(--primary-glow);
+}
+
+.seg-tab.active {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.progress-track {
+  background: var(--track-bg);
+}
+
+.progress-fill {
+  background: var(--primary);
+}
+
+.progress-fill.over {
+  background: var(--danger-strong);
+}
+
+.progress-fill.water {
+  background: var(--water);
+}
+
+.ring-track {
+  stroke: var(--track-bg);
+}
+
+.mini-stat {
+  background: var(--stat-bg);
+}
+
+.alert-box.warn {
+  color: var(--warning-text);
+}
+
+.alert-box.danger {
+  color: var(--danger-text);
+}
+
+.toast {
+  background: var(--toast-bg);
+  color: var(--toast-text);
+  border-color: var(--primary);
+}
+
+.toast-with-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  pointer-events: auto;
+}
+
+.toast-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.toast-action-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 12.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.shortcut-return-banner {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: var(--border-strong);
+}
+
+.shortcut-banner-action,
+.shortcut-banner-close {
+  color: var(--on-primary);
+}
+
+:root[data-theme="clean-light"] .error-pre,
+:root[data-theme="warm-sand"] .error-pre {
+  background: var(--bg-elevated);
+  color: var(--danger-text);
+}
+
+:root[data-theme="clean-light"] .swipe-container.armed .swipe-content,
+:root[data-theme="warm-sand"] .swipe-container.armed .swipe-content {
+  background: var(--danger-soft);
+}
+
+:root[data-theme="clean-light"] .armed-banner,
+:root[data-theme="warm-sand"] .armed-banner {
+  color: var(--danger-text);
+}
+
+:root[data-theme="clean-light"] .history-total-note,
+:root[data-theme="warm-sand"] .history-total-note {
+  background: var(--water-soft);
+  color: var(--water);
+}
+
+/* Tabular Numbers for Crisp Alignment */
+.ring-value,
+.ring-sub,
+.macro-nums,
+.twin-card-metric,
+.entry-kcal,
+.meal-group-kcal,
+.mini-stat-value,
+.bf-card-kcal,
+.qa-kcal-preview,
+.mp-totals-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.icon-btn-sm {
+  width: 34px;
+  height: 34px;
+  font-size: 15px;
+}
+
+/* ---------- 3. Compact Layout Density ([data-layout="compact"]) ---------- */
+
+:root[data-layout="compact"] .app-header {
+  padding-top: calc(var(--safe-top) + 5px);
+  padding-bottom: 7px;
+}
+
+:root[data-layout="compact"] .app-body {
+  padding-top: 8px;
+}
+
+:root[data-layout="compact"] .dash-grid,
+:root[data-layout="compact"] .dash-col {
+  gap: 9px;
+}
+
+:root[data-layout="compact"] .card {
+  padding: 11px 12px;
+  border-radius: 16px;
+}
+
+:root[data-layout="compact"] .card-header {
+  margin-bottom: 8px;
+}
+
+:root[data-layout="compact"] .card-title {
+  font-size: 14.5px;
+}
+
+:root[data-layout="compact"] .ring-stage {
+  margin: 4px auto 6px;
+}
+
+:root[data-layout="compact"] .calorie-ring-svg {
+  width: 148px;
+  height: 148px;
+}
+
+:root[data-layout="compact"] .ring-value {
+  font-size: 30px;
+}
+
+:root[data-layout="compact"] .macros-grid {
+  margin-top: 9px;
+  padding-top: 9px;
+  gap: 7px;
+}
+
+:root[data-layout="compact"] .hero-camera-btn {
+  padding: 11px 14px;
+  font-size: 15px;
+}
+
+:root[data-layout="compact"] .quick-add-tile {
+  padding: 7px 4px;
+}
+
+:root[data-layout="compact"] .twin-card {
+  padding: 10px;
+  gap: 5px;
+}
+
+:root[data-layout="compact"] .twin-card-metric {
+  font-size: 16px;
+}
+
+:root[data-layout="compact"] .swipe-content {
+  padding: 8px 10px;
+}
+
+:root[data-layout="compact"] .swipe-container {
+  margin-bottom: 6px;
+}
+
+/* ---------- 4. Yesterday Breakfast Quick-Swipe Copy Rail ---------- */
+
+.bf-copy-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bf-copy-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bf-copy-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bf-copy-rail {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x mandatory;
+  padding-bottom: 4px;
+  scrollbar-width: none;
+}
+
+.bf-copy-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.bf-copy-all-card {
+  flex: 0 0 auto;
+  min-width: 196px;
+  max-width: 230px;
+  scroll-snap-align: start;
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: var(--primary);
+  color: var(--on-primary);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+  text-align: left;
+  transition: transform 0.12s ease;
+}
+
+.bf-copy-all-card:active {
+  transform: scale(0.97);
+}
+
+.bf-all-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.bf-all-meta {
+  font-size: 12px;
+  font-weight: 700;
+  opacity: 0.9;
+}
+
+.bf-item-card {
+  flex: 0 0 auto;
+  min-width: 148px;
+  max-width: 176px;
+  scroll-snap-align: start;
+  padding: 10px 11px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+  text-align: left;
+  transition: border-color 0.15s, transform 0.12s;
+}
+
+.bf-item-card:active {
+  transform: scale(0.97);
+}
+
+.bf-item-card:hover {
+  border-color: var(--border-strong);
+}
+
+.bf-card-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bf-card-kcal {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--primary-bright);
+}
+
+.bf-card-macros {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* ---------- 5. Daily Light Activity Quick Presets ---------- */
+
+.qa-preset-rail {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
+}
+
+@media (min-width: 420px) {
+  .qa-preset-rail {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.qa-preset-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s, transform 0.12s;
+}
+
+.qa-preset-btn:active {
+  transform: scale(0.97);
+}
+
+.qa-preset-btn.active {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+
+.qa-preset-name {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.qa-preset-met {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.qa-drawer {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.qa-dur-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.qa-dur-chip {
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.qa-dur-chip.active {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: var(--primary);
+}
+
+.qa-drawer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.qa-kcal-preview {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--primary-bright);
+}
+
+/* ---------- 6. Interactive Meal Preview (Totals Bar, Portion Pills, Live Items) ---------- */
+
+.mp-totals-bar {
+  position: sticky;
+  top: -16px;
+  z-index: 6;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  padding: 10px 12px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mp-totals-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mp-totals-kcal {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--primary-bright);
+}
+
+.mp-totals-macros {
+  display: flex;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  font-weight: 700;
+}
+
+.mp-portion-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mp-portion-btn {
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.mp-portion-btn.active {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: var(--primary);
+}
+
+.preview-item-card.unchecked .mp-name {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+/* ---------- 7. Settings Visual Theme & Density Swatch Picker ---------- */
+
+.theme-swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.theme-swatch-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  border: 1.5px solid var(--border);
+  text-align: left;
+  transition: border-color 0.15s, transform 0.12s;
+}
+
+.theme-swatch-card:active {
+  transform: scale(0.98);
+}
+
+.theme-swatch-card.active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-soft);
+}
+
+.theme-swatch-preview {
+  height: 36px;
+  border-radius: 9px;
+  padding: 6px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border: 1px solid rgba(128, 128, 128, 0.22);
+}
+
+.theme-swatch-dots {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+
+.theme-swatch-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid rgba(128, 128, 128, 0.3);
+}
+
+.theme-swatch-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.theme-swatch-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.density-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.density-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1.5px solid var(--border);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.density-card.active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}

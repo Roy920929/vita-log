@@ -1,16 +1,18 @@
-const CACHE_NAME = 'vita-log-pwa-v3.6';
+const CACHE_NAME = 'vita-log-v2.0.0';
 
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
   './css/styles.css',
+  './css/v2-themes.css',
   './icons/icon-180.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './js/app.js',
   './js/models.js',
   './js/storage.js',
+  './js/theme.js',
   './js/image.js',
   './js/gemini.js',
   './js/sync.js',

@@ -314,6 +314,50 @@ class VitaStore {
       .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   }
 
+  /**
+   * Returns yesterday's BREAKFAST items (selectedDateIso - 1 day) and
+   * the most recent prior date with BREAKFAST items for quick-swipe copy.
+   */
+  getPreviousBreakfastContext(selectedDateIso) {
+    const yesterdayIso = shiftDateIso(selectedDateIso, -1);
+    const yesterdayItems = this.data.foodEntries
+      .filter((e) => e.dateIso === yesterdayIso && e.mealType === 'BREAKFAST')
+      .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+
+    // Find most recent date strictly before selectedDateIso that has breakfast entries
+    const priorBreakfastDates = Array.from(
+      new Set(
+        this.data.foodEntries
+          .filter((e) => e.dateIso && e.dateIso < selectedDateIso && e.mealType === 'BREAKFAST')
+          .map((e) => e.dateIso)
+      )
+    ).sort((a, b) => (a < b ? 1 : -1));
+
+    const latestDateIso = priorBreakfastDates[0] || null;
+    const latestItems = latestDateIso
+      ? this.data.foodEntries
+          .filter((e) => e.dateIso === latestDateIso && e.mealType === 'BREAKFAST')
+          .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
+      : [];
+
+    // Secondary fallback date (when yesterday has items AND an earlier distinct date also exists)
+    const olderDateIso = priorBreakfastDates.find((d) => d !== yesterdayIso) || null;
+    const olderItems = olderDateIso
+      ? this.data.foodEntries
+          .filter((e) => e.dateIso === olderDateIso && e.mealType === 'BREAKFAST')
+          .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
+      : [];
+
+    return {
+      yesterdayIso,
+      yesterdayItems,
+      latestDateIso,
+      latestItems,
+      olderDateIso,
+      olderItems
+    };
+  }
+
   addFoodEntry(entry, { autoRecordQuickFood = true } = {}) {
     const now = entry.createdAt || Date.now();
     const clean = {
@@ -331,6 +375,12 @@ class VitaStore {
       sourceType: entry.sourceType || 'MANUAL',
       aiOriginalGrams: entry.aiOriginalGrams ?? null,
       aiOriginalCalories: entry.aiOriginalCalories ?? null,
+      ...(Array.isArray(entry.mealItems) && entry.mealItems.length > 0
+        ? { mealItems: entry.mealItems }
+        : {}),
+      ...(entry.adjustedPortion !== undefined && entry.adjustedPortion !== null
+        ? { adjustedPortion: Number(entry.adjustedPortion) }
+        : {}),
       createdAt: now
     };
     this.data.foodEntries.push(clean);
@@ -373,6 +423,22 @@ class VitaStore {
     this.data.foodEntries = this.data.foodEntries.filter((e) => e.id !== id);
     this.syncDailySnapshot(target.dateIso);
     return true;
+  }
+
+  deleteFoodEntries(ids = []) {
+    const idSet = new Set(ids);
+    if (idSet.size === 0) return 0;
+    const affectedDates = new Set();
+    const before = this.data.foodEntries.length;
+    this.data.foodEntries = this.data.foodEntries.filter((e) => {
+      if (idSet.has(e.id)) {
+        if (e.dateIso) affectedDates.add(e.dateIso);
+        return false;
+      }
+      return true;
+    });
+    affectedDates.forEach((d) => this.syncDailySnapshot(d));
+    return before - this.data.foodEntries.length;
   }
 
   // -------------------- Water Logs --------------------

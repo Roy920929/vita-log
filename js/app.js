@@ -6,8 +6,10 @@ import {
   APP_VERSION,
   FOOD_CATEGORIES,
   MEAL_TYPES,
+  QUICK_ACTIVITY_PRESETS,
   calculateCalorieBudget,
   calculateMetCatchUpOptions,
+  calculateQuickActivityKcal,
   formatOneDecimal,
   formatTimeHHmm,
   getTodayIso,
@@ -17,6 +19,11 @@ import {
   shiftDateIso
 } from './models.js';
 import { store } from './storage.js';
+import {
+  applyThemeAndLayout,
+  getNextThemeId,
+  getThemeConfig
+} from './theme.js';
 import { compressImageToBase64 } from './image.js';
 import {
   analyzeFitnessScreenshot,
@@ -66,7 +73,11 @@ const state = {
   qfCategory: '全部',
   qfFavOnly: false,
   qfMealType: inferMealType(),
-  qfExpandedId: null
+  qfExpandedId: null,
+  // v2.0.0: Yesterday breakfast toggle ('yesterday' | 'latest') & Quick Activity preset state
+  breakfastCopySource: 'auto', // 'auto' | 'older'
+  selectedQuickActivityId: null,
+  quickActivityMinutes: 30
 };
 
 // ============================================================================
@@ -191,6 +202,166 @@ function renderHeaderDateSwitcher(dateIso) {
       state.armedSwipeKey = null;
       renderAll();
     }
+  });
+}
+
+// ============================================================================
+// v2.0.0: Yesterday Breakfast Quick-Swipe Copy Rail (Shared Dashboard + Food)
+// ============================================================================
+
+function formatShortMonthDay(iso) {
+  const parts = String(iso || '').split('-');
+  if (parts.length !== 3) return iso || '';
+  return `${Number(parts[1])}/${Number(parts[2])}`;
+}
+
+function resolveBreakfastCopyModel(selectedDateIso) {
+  const ctx = store.getPreviousBreakfastContext(selectedDateIso);
+  const hasYesterday = ctx.yesterdayItems.length > 0;
+  const hasLatest = ctx.latestItems.length > 0;
+  if (!hasYesterday && !hasLatest) return null;
+
+  const canToggleOlder = hasYesterday && ctx.olderItems.length > 0;
+  const useOlder = canToggleOlder && state.breakfastCopySource === 'older';
+
+  if (useOlder) {
+    return {
+      items: ctx.olderItems,
+      sourceDateIso: ctx.olderDateIso,
+      isYesterday: false,
+      label: `最近一次早餐 (${formatShortMonthDay(ctx.olderDateIso)})`,
+      shortLabel: `最近早餐`,
+      canToggle: true,
+      toggleLabel: '切回昨日早餐'
+    };
+  }
+
+  if (hasYesterday) {
+    return {
+      items: ctx.yesterdayItems,
+      sourceDateIso: ctx.yesterdayIso,
+      isYesterday: true,
+      label: '昨日早餐',
+      shortLabel: '昨日早餐',
+      canToggle: canToggleOlder,
+      toggleLabel: ctx.olderDateIso ? `改看 ${formatShortMonthDay(ctx.olderDateIso)} 早餐` : ''
+    };
+  }
+
+  return {
+    items: ctx.latestItems,
+    sourceDateIso: ctx.latestDateIso,
+    isYesterday: false,
+    label: `最近一次早餐 (${formatShortMonthDay(ctx.latestDateIso)})`,
+    shortLabel: '最近早餐',
+    canToggle: false,
+    toggleLabel: ''
+  };
+}
+
+function buildBreakfastCopySectionHtml(selectedDateIso, compactCard = false) {
+  const model = resolveBreakfastCopyModel(selectedDateIso);
+  if (!model) return '';
+
+  const totalKcal = model.items.reduce((s, it) => s + (Number(it.calories) || 0), 0);
+  const inner = `
+    <div class="bf-copy-section">
+      <div class="bf-copy-head">
+        <div class="bf-copy-title">
+          <span>🌅 ${escapeHtml(model.label)}快速複製</span>
+          <span class="badge">${model.items.length} 項</span>
+        </div>
+        ${
+          model.canToggle
+            ? `<button type="button" class="row-mini-btn bf-toggle-source">${escapeHtml(model.toggleLabel)}</button>`
+            : ''
+        }
+      </div>
+      <div class="bf-copy-rail" role="region" aria-label="昨日早餐橫向快選列">
+        <button type="button" class="bf-copy-all-card" data-bf-copy-all="1">
+          <div class="bf-all-title">⚡ 整組複製${escapeHtml(model.shortLabel)}</div>
+          <div class="bf-all-meta">共 ${model.items.length} 項 / ${totalKcal} kcal</div>
+        </button>
+        ${model.items
+          .map(
+            (it, idx) => `
+              <button type="button" class="bf-item-card" data-bf-item-idx="${idx}">
+                <div class="bf-card-name" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</div>
+                <div class="bf-card-kcal">${Math.round(it.calories)} kcal</div>
+                <div class="bf-card-macros">P${formatOneDecimal(it.proteinGrams)} F${formatOneDecimal(it.fatGrams)} C${formatOneDecimal(it.carbsGrams)}</div>
+              </button>
+            `
+          )
+          .join('')}
+      </div>
+    </div>
+  `;
+
+  return compactCard
+    ? `<div class="card" style="padding:12px 14px;">${inner}</div>`
+    : `<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">${inner}</div>`;
+}
+
+function wireBreakfastCopySection(rootEl, selectedDateIso) {
+  const model = resolveBreakfastCopyModel(selectedDateIso);
+  if (!model || !rootEl) return;
+
+  rootEl.querySelector('.bf-toggle-source')?.addEventListener('click', () => {
+    state.breakfastCopySource = state.breakfastCopySource === 'older' ? 'auto' : 'older';
+    renderAll();
+  });
+
+  const copyItemsToTodayBreakfast = (list, labelText) => {
+    const baseTs = replaceDateKeepingTime(Date.now(), selectedDateIso);
+    const createdIds = [];
+    list.forEach((src, i) => {
+      const added = store.addFoodEntry(
+        {
+          dateIso: selectedDateIso,
+          name: src.name,
+          category: src.category,
+          mealType: 'BREAKFAST',
+          weightGrams: src.weightGrams,
+          calories: src.calories,
+          proteinGrams: src.proteinGrams,
+          fatGrams: src.fatGrams,
+          carbsGrams: src.carbsGrams,
+          note: src.note || `複製自 ${model.sourceDateIso} 早餐`,
+          sourceType: 'QUICK_COPY_BREAKFAST',
+          createdAt: baseTs + i
+        },
+        { autoRecordQuickFood: false }
+      );
+      if (added?.id) createdIds.push(added.id);
+    });
+
+    renderAll();
+    showToast(labelText, {
+      durationMs: 4500,
+      actionLabel: '復原',
+      onAction: () => {
+        store.deleteFoodEntries(createdIds);
+        renderAll();
+        showToast('已復原剛剛複製的早餐項目');
+      }
+    });
+  };
+
+  rootEl.querySelector('[data-bf-copy-all]')?.addEventListener('click', () => {
+    const totalKcal = model.items.reduce((s, it) => s + (Number(it.calories) || 0), 0);
+    copyItemsToTodayBreakfast(
+      model.items,
+      `⚡ 已整組複製 ${model.items.length} 項早餐（${totalKcal} kcal）`
+    );
+  });
+
+  rootEl.querySelectorAll('[data-bf-item-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.getAttribute('data-bf-item-idx'));
+      const item = model.items[idx];
+      if (!item) return;
+      copyItemsToTodayBreakfast([item], `🌅 已加入「${item.name}」至今日早餐`);
+    });
   });
 }
 
@@ -356,6 +527,9 @@ function renderDashboardTab({ budget, profile, entries, waterMl, waterGoalMl }) 
           <button type="button" class="gap-meal-pill" id="btn-dash-gap-meal">
             ✨ AI 缺口配餐建議
           </button>
+
+          <!-- v2.0.0: Yesterday Breakfast Quick-Swipe Copy Rail -->
+          ${buildBreakfastCopySectionHtml(state.selectedDateIso, false)}
         </div>
 
         <!-- Twin Compact Water & Workout Cards -->
@@ -505,6 +679,8 @@ function renderDashboardTab({ budget, profile, entries, waterMl, waterGoalMl }) 
   container.querySelector('#btn-twin-workout-open')?.addEventListener('click', () => {
     switchTab('activity');
   });
+
+  wireBreakfastCopySection(container, state.selectedDateIso);
 }
 
 function openLabelSourceChooser() {
@@ -585,23 +761,29 @@ function renderFoodTab({ entries, dateIso }) {
 
 function renderFoodEntriesSubView(slot, { entries, dateIso, totalKcal, totalP, totalF, totalC }) {
   slot.innerHTML = `
-    <div class="card">
-      <div class="card-header">
-        <div>
-          <h2 class="card-title">🍽️ 當日飲食紀錄（${entries.length} 筆）</h2>
-          <div class="card-subtitle">點擊編輯／改日期與 AI 學習・左滑兩次刪除</div>
+    <div style="display:flex;flex-direction:column;gap:12px;">
+      ${buildBreakfastCopySectionHtml(dateIso, true)}
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">🍽️ 當日飲食紀錄（${entries.length} 筆）</h2>
+            <div class="card-subtitle">點擊編輯／改日期與 AI 學習・左滑兩次刪除</div>
+          </div>
+          <button type="button" class="btn btn-tonal btn-xs" id="btn-foodtab-add">+ 新增</button>
         </div>
-        <button type="button" class="btn btn-tonal btn-xs" id="btn-foodtab-add">+ 新增</button>
+        <div class="entry-meta" style="margin-top:0;margin-bottom:12px;">
+          <span class="badge badge-ai">${totalKcal} kcal</span>
+          <span>P ${formatOneDecimal(totalP)}g</span>
+          <span>F ${formatOneDecimal(totalF)}g</span>
+          <span>C ${formatOneDecimal(totalC)}g</span>
+        </div>
+        <div id="food-groups-wrap"></div>
       </div>
-      <div class="entry-meta" style="margin-top:0;margin-bottom:12px;">
-        <span class="badge badge-ai">${totalKcal} kcal</span>
-        <span>P ${formatOneDecimal(totalP)}g</span>
-        <span>F ${formatOneDecimal(totalF)}g</span>
-        <span>C ${formatOneDecimal(totalC)}g</span>
-      </div>
-      <div id="food-groups-wrap"></div>
     </div>
   `;
+
+  wireBreakfastCopySection(slot, dateIso);
 
   slot.querySelector('#btn-foodtab-add')?.addEventListener('click', () => {
     openManualFoodModal({
@@ -946,42 +1128,62 @@ function renderActivityTab({ budget, profile, workouts, snapshot, waterMl, water
     syncedBadges.push(`⌚ 總消耗 ${budget.syncedTotalKcal} kcal（供歷史報表對照）`);
   }
 
+  const activePreset = QUICK_ACTIVITY_PRESETS.find((p) => p.id === state.selectedQuickActivityId) || null;
+  const activePresetKcal = activePreset
+    ? calculateQuickActivityKcal(activePreset.met, profile.weightKg, state.quickActivityMinutes)
+    : 0;
+
   container.innerHTML = `
     <div class="dash-grid">
-      <!-- Left Column: iOS Dual-Track Sync + Workout Target & MET Catch-Up -->
+      <!-- Left Column: Daily Light Activity Quick Presets + Workout Target + Secondary Sync -->
       <div class="dash-col">
-        <!-- iOS Zero-Server Dual-Track Sync Card -->
+        <!-- v2.0.0: Quick Daily Light Activity & Walk Presets -->
         <div class="card">
           <div class="card-header" style="margin-bottom:8px;">
-            <h2 class="card-title">📲 iOS 步數與運動雙軌同步</h2>
-            <span class="badge badge-ai">零伺服器</span>
-          </div>
-          <div class="field-hint">
-            有 <code>activeKcal</code> 時以活動熱量為主（不重複疊加步數）；僅有步數時依體重以 <code>步數 × 體重 × 0.0005</code> 換算。
+            <h2 class="card-title">⚡ 日常輕運動與步行快記</h2>
+            <span class="card-subtitle">依體重 ${formatOneDecimal(profile.weightKg)}kg 換算</span>
           </div>
 
-          <div class="sync-action-row">
-            <button type="button" class="btn btn-tonal btn-sm" id="btn-sync-screenshot">📷 截圖同步步數／運動</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-sync-shortcut">📋 從 iOS 捷徑同步</button>
+          <div class="qa-preset-rail" role="group" aria-label="日常輕運動預設標籤">
+            ${QUICK_ACTIVITY_PRESETS.map(
+              (p) => `
+                <button type="button" class="qa-preset-btn ${state.selectedQuickActivityId === p.id ? 'active' : ''}" data-qa-id="${escapeHtml(p.id)}">
+                  <span class="qa-preset-name">${p.emoji} ${escapeHtml(p.name)}</span>
+                  <span class="qa-preset-met">MET ${p.met}</span>
+                </button>
+              `
+            ).join('')}
           </div>
 
           ${
-            hasSyncedStats
+            activePreset
               ? `
-                <div class="synced-stats-box">
-                  <div class="synced-stats-text">${escapeHtml(syncedBadges.join('・'))}</div>
-                  <div class="synced-stats-actions">
-                    <button type="button" class="row-mini-btn" id="btn-sync-edit">微調</button>
-                    <button type="button" class="row-mini-btn danger" id="btn-sync-clear">清除</button>
+                <div class="qa-drawer" id="qa-drawer">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                    <strong style="font-size:13.5px;">${activePreset.emoji} ${escapeHtml(activePreset.name)}（MET ${activePreset.met}）</strong>
+                    <button type="button" class="row-mini-btn" id="btn-qa-close">收合</button>
                   </div>
+                  <div class="qa-dur-chips">
+                    ${[15, 20, 30, 45, 60]
+                      .map(
+                        (m) => `<button type="button" class="qa-dur-chip ${Number(state.quickActivityMinutes) === m ? 'active' : ''}" data-qa-min="${m}">${m}分</button>`
+                      )
+                      .join('')}
+                  </div>
+                  <div class="qa-drawer-row">
+                    <div style="display:flex;align-items:center;gap:6px;flex:1;min-width:130px;">
+                      <label for="qa-custom-min" class="field-hint" style="margin:0;white-space:nowrap;">自訂分鐘：</label>
+                      <input type="number" id="qa-custom-min" inputmode="numeric" min="1" max="600" value="${Math.max(1, Math.round(Number(state.quickActivityMinutes) || 30))}" style="width:88px;padding:7px 10px;">
+                    </div>
+                    <div class="qa-kcal-preview" id="qa-kcal-preview">預估 ${activePresetKcal} kcal</div>
+                  </div>
+                  <button type="button" class="btn btn-primary btn-sm btn-block" id="btn-qa-confirm">
+                    ✅ 確認加入（+${activePresetKcal} kcal）
+                  </button>
                 </div>
               `
-              : ''
+              : `<div class="field-hint" style="margin-top:8px;">點選上方任一日常活動，即可選擇時間並一鍵加入當日運動消耗。</div>`
           }
-
-          <div style="margin-top:10px;">
-            ${renderShortcutGuideAccordion(false)}
-          </div>
         </div>
 
         <!-- Workout Target, MET Catch-Up & Logs -->
@@ -1036,8 +1238,42 @@ function renderActivityTab({ budget, profile, workouts, snapshot, waterMl, water
                   <div id="workout-rows"></div>
                 </div>
               `
-              : `<div class="field-hint" style="margin-top:10px;">尚無運動明細，可點擊右上「+ 記運動」或使用上方截圖／捷徑同步。</div>`
+              : `<div class="field-hint" style="margin-top:10px;">尚無運動明細，可點上方日常快記、右上「+ 記運動」或下方截圖／捷徑同步。</div>`
           }
+        </div>
+
+        <!-- Secondary Action Card: iOS Zero-Server Dual-Track Sync -->
+        <div class="card">
+          <div class="card-header" style="margin-bottom:8px;">
+            <h2 class="card-title">📲 iOS 步數與運動雙軌同步</h2>
+            <span class="badge badge-ai">零伺服器</span>
+          </div>
+          <div class="field-hint">
+            有 <code>activeKcal</code> 時以活動熱量為主（不重複疊加步數）；僅有步數時依體重以 <code>步數 × 體重 × 0.0005</code> 換算。
+          </div>
+
+          <div class="sync-action-row">
+            <button type="button" class="btn btn-tonal btn-sm" id="btn-sync-screenshot">📷 截圖同步步數／運動</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-sync-shortcut">📋 從 iOS 捷徑同步</button>
+          </div>
+
+          ${
+            hasSyncedStats
+              ? `
+                <div class="synced-stats-box">
+                  <div class="synced-stats-text">${escapeHtml(syncedBadges.join('・'))}</div>
+                  <div class="synced-stats-actions">
+                    <button type="button" class="row-mini-btn" id="btn-sync-edit">微調</button>
+                    <button type="button" class="row-mini-btn danger" id="btn-sync-clear">清除</button>
+                  </div>
+                </div>
+              `
+              : ''
+          }
+
+          <div style="margin-top:10px;">
+            ${renderShortcutGuideAccordion(false)}
+          </div>
         </div>
       </div>
 
@@ -1086,6 +1322,84 @@ function renderActivityTab({ budget, profile, workouts, snapshot, waterMl, water
       </div>
     </div>
   `;
+
+  // v2.0.0: Quick Daily Light Activity Preset Wiring
+  container.querySelectorAll('.qa-preset-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-qa-id');
+      if (state.selectedQuickActivityId === id) {
+        state.selectedQuickActivityId = null;
+      } else {
+        const preset = QUICK_ACTIVITY_PRESETS.find((p) => p.id === id);
+        state.selectedQuickActivityId = id;
+        if (preset) state.quickActivityMinutes = preset.defaultMinutes || 30;
+      }
+      renderAll();
+    });
+  });
+
+  container.querySelector('#btn-qa-close')?.addEventListener('click', () => {
+    state.selectedQuickActivityId = null;
+    renderAll();
+  });
+
+  const refreshQaDrawerKcal = (mins) => {
+    if (!activePreset) return;
+    const safeMin = Math.max(1, Math.min(600, Math.round(Number(mins) || 1)));
+    state.quickActivityMinutes = safeMin;
+    const kcal = calculateQuickActivityKcal(activePreset.met, profile.weightKg, safeMin);
+    const previewEl = container.querySelector('#qa-kcal-preview');
+    const confirmEl = container.querySelector('#btn-qa-confirm');
+    if (previewEl) previewEl.textContent = `預估 ${kcal} kcal`;
+    if (confirmEl) confirmEl.textContent = `✅ 確認加入（+${kcal} kcal）`;
+    container.querySelectorAll('.qa-dur-chip').forEach((chip) => {
+      chip.classList.toggle('active', Number(chip.getAttribute('data-qa-min')) === safeMin);
+    });
+  };
+
+  container.querySelectorAll('.qa-dur-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const m = Number(btn.getAttribute('data-qa-min')) || 30;
+      const customInput = container.querySelector('#qa-custom-min');
+      if (customInput) customInput.value = String(m);
+      refreshQaDrawerKcal(m);
+    });
+  });
+
+  container.querySelector('#qa-custom-min')?.addEventListener('input', (e) => {
+    refreshQaDrawerKcal(e.target.value);
+  });
+
+  container.querySelector('#btn-qa-confirm')?.addEventListener('click', () => {
+    if (!activePreset) return;
+    const mins = Math.max(
+      1,
+      Math.min(600, Math.round(Number(container.querySelector('#qa-custom-min')?.value) || state.quickActivityMinutes || 30))
+    );
+    const kcal = calculateQuickActivityKcal(activePreset.met, profile.weightKg, mins);
+    const added = store.addWorkoutLog({
+      dateKey: state.selectedDateIso,
+      name: `${activePreset.emoji} ${activePreset.name}`,
+      workoutType: activePreset.workoutType,
+      durationMin: mins,
+      caloriesKcal: kcal,
+      source: 'QUICK_PRESET',
+      timestamp: replaceDateKeepingTime(Date.now(), state.selectedDateIso)
+    });
+    state.selectedQuickActivityId = null;
+    renderAll();
+    showToast(`🔥 已記錄「${activePreset.name}」${mins}分（+${kcal} kcal）`, {
+      durationMs: 4200,
+      actionLabel: '復原',
+      onAction: () => {
+        if (added?.id) {
+          store.deleteWorkoutLog(added.id);
+          renderAll();
+          showToast('已復原剛剛新增的運動紀錄');
+        }
+      }
+    });
+  });
 
   // Track A: AI Vision Screenshot Sync
   container.querySelector('#btn-sync-screenshot')?.addEventListener('click', () => {
@@ -1398,6 +1712,14 @@ function wireFileInputs() {
 // ============================================================================
 
 function wireGlobalControls() {
+  document.getElementById('btn-quick-theme')?.addEventListener('click', () => {
+    const profile = store.getProfile();
+    const nextThemeId = getNextThemeId(profile.themeStyle);
+    store.saveProfile({ themeStyle: nextThemeId });
+    const { theme } = applyThemeAndLayout(nextThemeId, profile.layoutDensity);
+    showToast(`🎨 主題已切換為「${theme.name}」`);
+  });
+
   document.getElementById('btn-open-settings')?.addEventListener('click', () => {
     openSettingsModal({ onSaved: renderAll });
   });
@@ -1567,6 +1889,8 @@ function wireShortcutReturnListener() {
 // ============================================================================
 
 function boot() {
+  const profile = store.getProfile();
+  applyThemeAndLayout(profile.themeStyle, profile.layoutDensity);
   const versionBadge = document.getElementById('app-version-badge');
   if (versionBadge) versionBadge.textContent = APP_VERSION;
   wireGlobalControls();

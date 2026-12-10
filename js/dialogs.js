@@ -32,6 +32,11 @@ import {
 } from './gemini.js';
 import { store } from './storage.js';
 import {
+  LAYOUT_DENSITIES,
+  THEME_STYLES,
+  applyThemeAndLayout
+} from './theme.js';
+import {
   escapeHtml,
   hideLoading,
   openModal,
@@ -64,6 +69,43 @@ export function openSettingsModal({ onSaved }) {
   openModal({
     title: '⚙️ 個人設定與代謝目標',
     bodyHtml: `
+      <!-- v2.0.0: Multi-Theme & Layout Density Switcher -->
+      <div class="form-section">
+        <div class="form-section-title">
+          <span>🎨 版面與主題風格</span>
+          <span class="badge badge-ai">即時預覽</span>
+        </div>
+        <div class="theme-swatch-grid" id="set-theme-grid">
+          ${THEME_STYLES.map(
+            (t) => `
+              <button type="button" class="theme-swatch-card ${(profile.themeStyle || 'emerald-dark') === t.id ? 'active' : ''}" data-theme-id="${t.id}">
+                <div class="theme-swatch-preview" style="background:${t.bg};">
+                  <div class="theme-swatch-dots">
+                    <span class="theme-swatch-dot" style="background:${t.surface};"></span>
+                    <span class="theme-swatch-dot" style="background:${t.accent};"></span>
+                    <span class="theme-swatch-dot" style="background:${t.text};"></span>
+                  </div>
+                  <span style="font-size:11px;font-weight:800;color:${t.accent};">Aa</span>
+                </div>
+                <div class="theme-swatch-name">${escapeHtml(t.name)}</div>
+                <div class="theme-swatch-desc">${escapeHtml(t.desc)}</div>
+              </button>
+            `
+          ).join('')}
+        </div>
+        <div class="field-hint" style="margin-top:4px;font-weight:700;color:var(--text-secondary);">版面資訊密度</div>
+        <div class="density-grid" id="set-density-grid">
+          ${LAYOUT_DENSITIES.map(
+            (d) => `
+              <button type="button" class="density-card ${(profile.layoutDensity || 'comfort') === d.id ? 'active' : ''}" data-density-id="${d.id}">
+                <span style="font-size:13px;font-weight:800;color:var(--text);">${escapeHtml(d.name)}</span>
+                <span style="font-size:11px;color:var(--text-muted);">${escapeHtml(d.desc)}</span>
+              </button>
+            `
+          ).join('')}
+        </div>
+      </div>
+
       <!-- Gemini API Section -->
       <div class="form-section">
         <div class="form-section-title">
@@ -310,6 +352,33 @@ export function openSettingsModal({ onSaved }) {
       <button type="button" class="btn btn-primary" id="btn-set-save">儲存設定</button>
     `,
     onMount: ({ sheet, close }) => {
+      let selectedThemeStyle = profile.themeStyle || 'emerald-dark';
+      let selectedLayoutDensity = profile.layoutDensity || 'comfort';
+
+      sheet.querySelectorAll('[data-theme-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectedThemeStyle = btn.getAttribute('data-theme-id') || 'emerald-dark';
+          sheet.querySelectorAll('[data-theme-id]').forEach((b) => {
+            b.classList.toggle('active', b.getAttribute('data-theme-id') === selectedThemeStyle);
+          });
+          const { theme } = applyThemeAndLayout(selectedThemeStyle, selectedLayoutDensity);
+          store.saveProfile({ themeStyle: selectedThemeStyle });
+          showToast(`🎨 已套用「${theme.name}」`);
+        });
+      });
+
+      sheet.querySelectorAll('[data-density-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectedLayoutDensity = btn.getAttribute('data-density-id') || 'comfort';
+          sheet.querySelectorAll('[data-density-id]').forEach((b) => {
+            b.classList.toggle('active', b.getAttribute('data-density-id') === selectedLayoutDensity);
+          });
+          applyThemeAndLayout(selectedThemeStyle, selectedLayoutDensity);
+          store.saveProfile({ layoutDensity: selectedLayoutDensity });
+          showToast(selectedLayoutDensity === 'compact' ? '📐 已切換為「緊湊一覽式」' : '📐 已切換為「標準卡片式」');
+        });
+      });
+
       const readDraftProfile = () => {
         const bfVal = sheet.querySelector('#set-bf').value.trim();
         const muscleVal = sheet.querySelector('#set-muscle').value.trim();
@@ -355,7 +424,9 @@ export function openSettingsModal({ onSaved }) {
               : clamp(Number(sheet.querySelector('#set-work-f-pct').value) || 25, 10, 60),
           workoutCarbsPercent: clamp(Number(sheet.querySelector('#set-work-c-pct').value) || 40, 5, 75),
           dietaryPreferences: sheet.querySelector('#set-pref').value.trim(),
-          iosShortcutName: sheet.querySelector('#set-ios-shortcut-name')?.value.trim() || 'VITA同步'
+          iosShortcutName: sheet.querySelector('#set-ios-shortcut-name')?.value.trim() || 'VITA同步',
+          themeStyle: selectedThemeStyle,
+          layoutDensity: selectedLayoutDensity
         };
       };
 
@@ -603,12 +674,43 @@ export function openSettingsModal({ onSaved }) {
 }
 
 // ============================================================================
-// 2. AI Meal Preview & Confirm Modal (With Refinement Recalculate & Learning)
+// 2. AI Meal Preview & Confirm Modal (v2.0.0: AI Semantic Recalc + Live Linked Items)
 // ============================================================================
+
+function normalizePreviewItem(raw) {
+  const weightGrams = Math.max(1, Math.round(Number(raw.weightGrams) || 100));
+  const calories = Math.max(0, Math.round(Number(raw.calories) || 0));
+  const proteinGrams = Math.max(0, Number(raw.proteinGrams) || 0);
+  const fatGrams = Math.max(0, Number(raw.fatGrams) || 0);
+  const carbsGrams = Math.max(0, Number(raw.carbsGrams) || 0);
+  return {
+    selected: raw.selected !== false,
+    name: String(raw.name || '').trim(),
+    category: FOOD_CATEGORIES.includes(raw.category) ? raw.category : '其他',
+    portionRatio: 1,
+    quantity: 1,
+    weightGrams,
+    calories,
+    proteinGrams,
+    fatGrams,
+    carbsGrams,
+    // 100% single-unit baseline for lossless live proportional recalculation
+    unitWeightGrams: weightGrams,
+    unitCalories: calories,
+    unitProteinGrams: proteinGrams,
+    unitFatGrams: fatGrams,
+    unitCarbsGrams: carbsGrams,
+    reasoning: String(raw.reasoning || '').trim(),
+    aiOriginalName: raw.aiOriginalName ?? String(raw.name || '').trim(),
+    aiOriginalGrams: raw.aiOriginalGrams ?? weightGrams,
+    aiOriginalCalories: raw.aiOriginalCalories ?? calories,
+    calibrationNote: String(raw.calibrationNote || '').trim()
+  };
+}
 
 export function openMealPreviewModal({ analysisResult, targetDateIso, onSaved }) {
   let currentResult = analysisResult;
-  let items = analysisResult.items.map((it) => ({ ...it }));
+  let items = (analysisResult.items || []).map(normalizePreviewItem);
   let chosenDateIso = targetDateIso || getTodayIso();
   let chosenMealType = analysisResult.defaultMealType || inferMealType();
 
@@ -622,21 +724,62 @@ export function openMealPreviewModal({ analysisResult, targetDateIso, onSaved })
     `,
     onMount: ({ sheet, bodyEl, close }) => {
       const container = bodyEl.querySelector('#meal-preview-body');
+      const saveBtn = sheet.querySelector('#btn-mp-save');
 
-      const syncItemsFromDom = () => {
-        container.querySelectorAll('[data-item-idx]').forEach((card) => {
-          const i = Number(card.getAttribute('data-item-idx'));
-          if (!items[i]) return;
-          items[i].selected = card.querySelector('.mp-sel')?.checked ?? true;
-          items[i].name = card.querySelector('.mp-name')?.value.trim() || items[i].name;
-          items[i].category = card.querySelector('.mp-cat')?.value || items[i].category;
-          items[i].weightGrams = Math.max(0, Number(card.querySelector('.mp-grams')?.value) || 0);
-          items[i].calories = Math.max(0, Math.round(Number(card.querySelector('.mp-kcal')?.value) || 0));
-          items[i].proteinGrams = Math.max(0, Number(card.querySelector('.mp-p')?.value) || 0);
-          items[i].fatGrams = Math.max(0, Number(card.querySelector('.mp-f')?.value) || 0);
-          items[i].carbsGrams = Math.max(0, Number(card.querySelector('.mp-c')?.value) || 0);
-          items[i].calibrationNote = card.querySelector('.mp-cal-note')?.value.trim() || '';
-        });
+      // Single Source of Truth: dynamically sum ALL checked items[]
+      const recalculateMealTotals = () => {
+        const selected = items.filter((it) => it.selected);
+        const totalKcal = selected.reduce((s, it) => s + Math.max(0, Math.round(Number(it.calories) || 0)), 0);
+        const totalP = selected.reduce((s, it) => s + Math.max(0, Number(it.proteinGrams) || 0), 0);
+        const totalF = selected.reduce((s, it) => s + Math.max(0, Number(it.fatGrams) || 0), 0);
+        const totalC = selected.reduce((s, it) => s + Math.max(0, Number(it.carbsGrams) || 0), 0);
+        const totalG = selected.reduce((s, it) => s + Math.max(0, Math.round(Number(it.weightGrams) || 0)), 0);
+
+        const elKcal = container.querySelector('#mp-totals-kcal');
+        const elCount = container.querySelector('#mp-totals-count');
+        const elP = container.querySelector('#mp-totals-p');
+        const elF = container.querySelector('#mp-totals-f');
+        const elC = container.querySelector('#mp-totals-c');
+        const elG = container.querySelector('#mp-totals-g');
+
+        if (elKcal) elKcal.textContent = `${totalKcal} kcal`;
+        if (elCount) elCount.textContent = `已選 ${selected.length} / ${items.length} 項`;
+        if (elP) elP.textContent = `P ${formatOneDecimal(totalP)}g`;
+        if (elF) elF.textContent = `F ${formatOneDecimal(totalF)}g`;
+        if (elC) elC.textContent = `C ${formatOneDecimal(totalC)}g`;
+        if (elG) elG.textContent = `${totalG}g`;
+        if (saveBtn) {
+          saveBtn.textContent = `確認寫入（${selected.length} 項・${totalKcal} kcal）`;
+        }
+        return { selected, totalKcal, totalP, totalF, totalC, totalG };
+      };
+
+      const round1 = (v) => Math.round(Math.max(0, Number(v) || 0) * 10) / 10;
+
+      const applyFactorToCard = (idx, card, factor) => {
+        const it = items[idx];
+        if (!it) return;
+        const safeFactor = Math.max(0, Number(factor) || 0);
+        it.weightGrams = Math.max(0, Math.round(it.unitWeightGrams * safeFactor));
+        it.calories = Math.max(0, Math.round(it.unitCalories * safeFactor));
+        it.proteinGrams = round1(it.unitProteinGrams * safeFactor);
+        it.fatGrams = round1(it.unitFatGrams * safeFactor);
+        it.carbsGrams = round1(it.unitCarbsGrams * safeFactor);
+
+        const gEl = card.querySelector('.mp-grams');
+        const kEl = card.querySelector('.mp-kcal');
+        const pEl = card.querySelector('.mp-p');
+        const fEl = card.querySelector('.mp-f');
+        const cEl = card.querySelector('.mp-c');
+        if (gEl) gEl.value = String(it.weightGrams);
+        if (kEl) kEl.value = String(it.calories);
+        if (pEl) pEl.value = formatOneDecimal(it.proteinGrams);
+        if (fEl) fEl.value = formatOneDecimal(it.fatGrams);
+        if (cEl) cEl.value = formatOneDecimal(it.carbsGrams);
+        recalculateMealTotals();
+      };
+
+      const syncDateMealFromDom = () => {
         const dEl = container.querySelector('#mp-date');
         const mEl = container.querySelector('#mp-meal');
         if (dEl?.value) chosenDateIso = dEl.value;
@@ -644,23 +787,33 @@ export function openMealPreviewModal({ analysisResult, targetDateIso, onSaved })
       };
 
       const render = () => {
-        const selectedItems = items.filter((it) => it.selected);
-        const totalKcal = selectedItems.reduce((s, it) => s + (Number(it.calories) || 0), 0);
-        const totalP = selectedItems.reduce((s, it) => s + (Number(it.proteinGrams) || 0), 0);
-
         container.innerHTML = `
           <div style="display:flex;flex-direction:column;gap:12px;">
-            ${
-              currentResult.imageDataUrl
-                ? `<img src="${currentResult.imageDataUrl}" alt="餐點預覽" style="width:100%;max-height:190px;object-fit:cover;border-radius:14px;border:1px solid var(--border);">`
-                : ''
-            }
-            <div class="alert-box">
-              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:4px;">
-                <strong>分析摘要（已選 ${selectedItems.length} 項・${totalKcal} kcal・P ${formatOneDecimal(totalP)}g）</strong>
+            <!-- Sticky Single-Source-of-Truth Live Totals Bar -->
+            <div class="mp-totals-bar" id="mp-totals-bar">
+              <div class="mp-totals-top">
+                <div>
+                  <span class="mp-totals-kcal mp-totals-num" id="mp-totals-kcal">0 kcal</span>
+                  <span class="card-subtitle" id="mp-totals-count" style="margin-left:6px;"></span>
+                </div>
                 <span class="badge ${currentResult.wasAutoSwitched ? 'badge-warn' : 'badge-ai'}">${escapeHtml(currentResult.modelDisplayLabel || currentResult.modelUsed)}</span>
               </div>
-              <div style="font-size:12.5px;color:var(--text-secondary);">${escapeHtml(currentResult.overallSummary)}</div>
+              <div class="mp-totals-macros mp-totals-num">
+                <span id="mp-totals-p" style="color:var(--protein);">P 0g</span>
+                <span id="mp-totals-f" style="color:var(--fat);">F 0g</span>
+                <span id="mp-totals-c" style="color:var(--carbs);">C 0g</span>
+                <span id="mp-totals-g" style="margin-left:auto;color:var(--text-muted);">0g</span>
+              </div>
+            </div>
+
+            ${
+              currentResult.imageDataUrl
+                ? `<img src="${currentResult.imageDataUrl}" alt="餐點預覽" style="width:100%;max-height:175px;object-fit:cover;border-radius:14px;border:1px solid var(--border);">`
+                : ''
+            }
+
+            <div class="alert-box" style="font-size:12.5px;color:var(--text-secondary);">
+              ${escapeHtml(currentResult.overallSummary)}
             </div>
 
             <!-- Date & Meal Type -->
@@ -675,71 +828,98 @@ export function openMealPreviewModal({ analysisResult, targetDateIso, onSaved })
               </div>
             </div>
 
-            <!-- Refinement & Recalculate -->
+            <!-- Track A: AI Semantic Adjustment & Recalculation -->
             <div class="form-section">
               <div class="form-section-title">
-                <span>✨ 補充說明並重算（去皮／醬另放／只吃一半）</span>
-              </div>
-              <div style="display:flex;gap:8px;">
-                <input type="text" id="mp-refine-input" placeholder="例如：雞腿去皮、白飯只吃一半、無糖去冰">
-                <button type="button" class="btn btn-tonal btn-sm" id="btn-mp-recalc" style="white-space:nowrap;">🔄 重算</button>
+                <span>🗣️ 跟 AI 說實際吃法 / 調整項目</span>
               </div>
               <div class="chip-scroll">
-                ${['雞腿去皮', '醬另放不淋汁', '飯只吃一半', '飲料改無糖', '少油過水']
+                ${['白飯吃一半', '主食不吃', '肉類去皮', '醬汁/湯底不喝', '整份只吃一半']
                   .map((txt) => `<button type="button" class="filter-chip mp-hint-chip" data-hint="${txt}">+ ${txt}</button>`)
                   .join('')}
               </div>
+              <div class="field">
+                <input type="text" id="mp-refine-input" placeholder="例：雞腿去皮、青菜沒吃、白飯剩一半、豆腐實際 150g">
+              </div>
+              <button type="button" class="btn btn-tonal btn-sm btn-block" id="btn-mp-recalc">
+                🔄 AI 依調整重算細項
+              </button>
             </div>
 
-            <!-- Items -->
-            ${items
-              .map(
-                (it, idx) => `
-                  <div class="preview-item-card ${it.selected ? '' : 'unchecked'}" data-item-idx="${idx}">
-                    <div style="display:flex;align-items:center;gap:8px;">
-                      <input type="checkbox" class="mp-sel" ${it.selected ? 'checked' : ''} aria-label="勾選項目">
-                      <input type="text" class="mp-name" value="${escapeHtml(it.name)}" placeholder="食物名稱" style="flex:1;font-weight:700;">
+            <!-- Track B: Interactive Live-Linked Items List -->
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <strong style="font-size:13.5px;">🍱 細項明細（勾選、比例或重量即時連動總熱量）</strong>
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-mp-add-item">➕ 新增細項</button>
+            </div>
+
+            <div id="mp-items-wrap" style="display:flex;flex-direction:column;gap:10px;">
+              ${items
+                .map(
+                  (it, idx) => `
+                    <div class="preview-item-card ${it.selected ? '' : 'unchecked'}" data-item-idx="${idx}">
+                      <div style="display:flex;align-items:center;gap:8px;">
+                        <input type="checkbox" class="mp-sel" ${it.selected ? 'checked' : ''} aria-label="是否食用此細項">
+                        <input type="text" class="mp-name" value="${escapeHtml(it.name)}" placeholder="食物名稱" style="flex:1;font-weight:700;">
+                        <button type="button" class="row-mini-btn danger mp-del-item" title="刪除此細項" aria-label="刪除細項">🗑️</button>
+                      </div>
+
+                      <!-- Quick Portion Ratio Pills -->
+                      <div class="mp-portion-row">
+                        <span class="field-hint" style="margin-right:2px;">食用比例：</span>
+                        ${[1, 0.75, 0.5, 0.25]
+                          .map(
+                            (r) => `<button type="button" class="mp-portion-btn ${it.portionRatio === r ? 'active' : ''}" data-ratio="${r}">${Math.round(r * 100)}%</button>`
+                          )
+                          .join('')}
+                      </div>
+
+                      <div class="form-row-3">
+                        <div class="field">
+                          <label>分類</label>
+                          <select class="mp-cat">${renderCategoryOptions(it.category)}</select>
+                        </div>
+                        <div class="field">
+                          <label>實際重量 (g)</label>
+                          <input type="number" class="mp-grams" inputmode="decimal" step="1" min="0" value="${Math.round(it.weightGrams)}">
+                        </div>
+                        <div class="field">
+                          <label>數量 / 份</label>
+                          <input type="number" class="mp-qty" inputmode="decimal" step="0.25" min="0.1" value="${formatOneDecimal(it.quantity)}">
+                        </div>
+                      </div>
+
+                      <div class="form-row-3" style="grid-template-columns:repeat(4,1fr);">
+                        <div class="field">
+                          <label>熱量</label>
+                          <input type="number" class="mp-kcal" inputmode="numeric" min="0" value="${Math.round(it.calories)}">
+                        </div>
+                        <div class="field">
+                          <label>蛋白 g</label>
+                          <input type="number" class="mp-p" inputmode="decimal" step="0.1" min="0" value="${formatOneDecimal(it.proteinGrams)}">
+                        </div>
+                        <div class="field">
+                          <label>脂肪 g</label>
+                          <input type="number" class="mp-f" inputmode="decimal" step="0.1" min="0" value="${formatOneDecimal(it.fatGrams)}">
+                        </div>
+                        <div class="field">
+                          <label>碳水 g</label>
+                          <input type="number" class="mp-c" inputmode="decimal" step="0.1" min="0" value="${formatOneDecimal(it.carbsGrams)}">
+                        </div>
+                      </div>
+
+                      ${
+                        it.reasoning
+                          ? `<div class="field-hint">💡 估算依據：${escapeHtml(it.reasoning)}</div>`
+                          : ''
+                      }
+                      <div class="field">
+                        <input type="text" class="mp-cal-note" value="${escapeHtml(it.calibrationNote || '')}" placeholder="選填：個人校準筆記（寫入 AI 學習記憶庫）">
+                      </div>
                     </div>
-                    <div class="form-row">
-                      <div class="field">
-                        <label>分類</label>
-                        <select class="mp-cat">${renderCategoryOptions(it.category)}</select>
-                      </div>
-                      <div class="field">
-                        <label>重量 (g)</label>
-                        <input type="number" class="mp-grams" inputmode="decimal" step="1" value="${Math.round(it.weightGrams)}">
-                      </div>
-                    </div>
-                    <div class="form-row-3" style="grid-template-columns:repeat(4,1fr);">
-                      <div class="field">
-                        <label>熱量</label>
-                        <input type="number" class="mp-kcal" inputmode="numeric" value="${Math.round(it.calories)}">
-                      </div>
-                      <div class="field">
-                        <label>蛋白 g</label>
-                        <input type="number" class="mp-p" inputmode="decimal" step="0.1" value="${formatOneDecimal(it.proteinGrams)}">
-                      </div>
-                      <div class="field">
-                        <label>脂肪 g</label>
-                        <input type="number" class="mp-f" inputmode="decimal" step="0.1" value="${formatOneDecimal(it.fatGrams)}">
-                      </div>
-                      <div class="field">
-                        <label>碳水 g</label>
-                        <input type="number" class="mp-c" inputmode="decimal" step="0.1" value="${formatOneDecimal(it.carbsGrams)}">
-                      </div>
-                    </div>
-                    ${
-                      it.reasoning
-                        ? `<div class="field-hint">💡 估算依據：${escapeHtml(it.reasoning)}</div>`
-                        : ''
-                    }
-                    <div class="field">
-                      <input type="text" class="mp-cal-note" value="${escapeHtml(it.calibrationNote || '')}" placeholder="選填：個人校準筆記（若修改數值將寫入 AI 學習記憶庫）">
-                    </div>
-                  </div>
-                `
-              )
-              .join('')}
+                  `
+                )
+                .join('')}
+            </div>
 
             <label class="checkbox-row">
               <input type="checkbox" id="mp-learn-check" checked>
@@ -748,13 +928,129 @@ export function openMealPreviewModal({ analysisResult, targetDateIso, onSaved })
           </div>
         `;
 
-        container.querySelectorAll('.mp-sel').forEach((cb) => {
-          cb.addEventListener('change', () => {
-            syncItemsFromDom();
+        container.querySelector('#mp-date')?.addEventListener('change', syncDateMealFromDom);
+        container.querySelector('#mp-meal')?.addEventListener('change', syncDateMealFromDom);
+
+        // Wire each interactive item card
+        container.querySelectorAll('[data-item-idx]').forEach((card) => {
+          const idx = Number(card.getAttribute('data-item-idx'));
+          const it = items[idx];
+          if (!it) return;
+
+          // Checkbox toggle (live exclude + strikethrough)
+          card.querySelector('.mp-sel')?.addEventListener('change', (e) => {
+            it.selected = Boolean(e.target.checked);
+            card.classList.toggle('unchecked', !it.selected);
+            recalculateMealTotals();
+          });
+
+          // Name / Category / Note direct binding
+          card.querySelector('.mp-name')?.addEventListener('input', (e) => {
+            it.name = e.target.value;
+          });
+          card.querySelector('.mp-cat')?.addEventListener('change', (e) => {
+            it.category = e.target.value;
+          });
+          card.querySelector('.mp-cal-note')?.addEventListener('input', (e) => {
+            it.calibrationNote = e.target.value;
+          });
+
+          // Delete item
+          card.querySelector('.mp-del-item')?.addEventListener('click', () => {
+            syncDateMealFromDom();
+            items.splice(idx, 1);
             render();
+          });
+
+          // Quick portion ratio buttons (100% / 75% / 50% / 25%)
+          card.querySelectorAll('.mp-portion-btn').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const ratio = Number(btn.getAttribute('data-ratio')) || 1;
+              it.portionRatio = ratio;
+              card.querySelectorAll('.mp-portion-btn').forEach((b) => {
+                b.classList.toggle('active', Number(b.getAttribute('data-ratio')) === ratio);
+              });
+              applyFactorToCard(idx, card, ratio * (it.quantity || 1));
+            });
+          });
+
+          // Weight (g) live proportional density scaling
+          card.querySelector('.mp-grams')?.addEventListener('input', (e) => {
+            const newGrams = Math.max(0, Number(e.target.value) || 0);
+            it.weightGrams = newGrams;
+            it.portionRatio = null;
+            card.querySelectorAll('.mp-portion-btn').forEach((b) => b.classList.remove('active'));
+            if (it.unitWeightGrams > 0) {
+              const densityFactor = newGrams / it.unitWeightGrams;
+              it.calories = Math.max(0, Math.round(it.unitCalories * densityFactor));
+              it.proteinGrams = round1(it.unitProteinGrams * densityFactor);
+              it.fatGrams = round1(it.unitFatGrams * densityFactor);
+              it.carbsGrams = round1(it.unitCarbsGrams * densityFactor);
+              card.querySelector('.mp-kcal').value = String(it.calories);
+              card.querySelector('.mp-p').value = formatOneDecimal(it.proteinGrams);
+              card.querySelector('.mp-f').value = formatOneDecimal(it.fatGrams);
+              card.querySelector('.mp-c').value = formatOneDecimal(it.carbsGrams);
+            }
+            recalculateMealTotals();
+          });
+
+          // Quantity live proportional scaling
+          card.querySelector('.mp-qty')?.addEventListener('input', (e) => {
+            const qty = Math.max(0, Number(e.target.value) || 0);
+            it.quantity = qty;
+            const ratio = it.portionRatio || 1;
+            applyFactorToCard(idx, card, ratio * qty);
+          });
+
+          // Direct kcal / P / F / C overrides (immediately sync totals & refresh density baseline)
+          card.querySelector('.mp-kcal')?.addEventListener('input', (e) => {
+            it.calories = Math.max(0, Math.round(Number(e.target.value) || 0));
+            const curFactor = (it.portionRatio || 1) * (it.quantity || 1);
+            if (curFactor > 0) it.unitCalories = it.calories / curFactor;
+            recalculateMealTotals();
+          });
+          card.querySelector('.mp-p')?.addEventListener('input', (e) => {
+            it.proteinGrams = Math.max(0, Number(e.target.value) || 0);
+            const curFactor = (it.portionRatio || 1) * (it.quantity || 1);
+            if (curFactor > 0) it.unitProteinGrams = it.proteinGrams / curFactor;
+            recalculateMealTotals();
+          });
+          card.querySelector('.mp-f')?.addEventListener('input', (e) => {
+            it.fatGrams = Math.max(0, Number(e.target.value) || 0);
+            const curFactor = (it.portionRatio || 1) * (it.quantity || 1);
+            if (curFactor > 0) it.unitFatGrams = it.fatGrams / curFactor;
+            recalculateMealTotals();
+          });
+          card.querySelector('.mp-c')?.addEventListener('input', (e) => {
+            it.carbsGrams = Math.max(0, Number(e.target.value) || 0);
+            const curFactor = (it.portionRatio || 1) * (it.quantity || 1);
+            if (curFactor > 0) it.unitCarbsGrams = it.carbsGrams / curFactor;
+            recalculateMealTotals();
           });
         });
 
+        // Add new custom item row
+        container.querySelector('#btn-mp-add-item')?.addEventListener('click', () => {
+          syncDateMealFromDom();
+          items.push(
+            normalizePreviewItem({
+              selected: true,
+              name: '',
+              category: '其他',
+              weightGrams: 100,
+              calories: 100,
+              proteinGrams: 5,
+              fatGrams: 3,
+              carbsGrams: 12,
+              reasoning: '手動補充細項'
+            })
+          );
+          render();
+          const lastName = container.querySelector(`[data-item-idx="${items.length - 1}"] .mp-name`);
+          lastName?.focus();
+        });
+
+        // Quick AI adjustment pill chips
         container.querySelectorAll('.mp-hint-chip').forEach((chip) => {
           chip.addEventListener('click', () => {
             const input = container.querySelector('#mp-refine-input');
@@ -764,82 +1060,104 @@ export function openMealPreviewModal({ analysisResult, targetDateIso, onSaved })
           });
         });
 
+        // AI semantic recalculate button
         container.querySelector('#btn-mp-recalc')?.addEventListener('click', async () => {
-          syncItemsFromDom();
+          syncDateMealFromDom();
           const note = container.querySelector('#mp-refine-input').value.trim();
           if (!note) {
-            showToast('請先輸入補充說明再重算');
+            showToast('請先輸入調整內容或點選上方快捷膠囊');
             return;
           }
-          showLoading('AI 重新計算中...', `套用補充細節：${note}`);
+          showLoading('AI 依調整重算細項中...', `套用指令：${note}`);
           try {
             const recalc = await recalculateMealAnalysis({
               apiKey: store.getApiKey(),
               modelId: store.getModelId(),
               currentResult,
-              currentItems: items,
+              currentItems: items.filter((it) => it.selected && it.name.trim()),
               refinementNote: note,
               calibrations: store.getCalibrations(20),
-              onStatusUpdate: (sub) => showLoading('AI 重新計算中...', sub)
+              onStatusUpdate: (sub) => showLoading('AI 依調整重算細項中...', sub)
             });
             hideLoading();
             currentResult = recalc;
-            items = recalc.items.map((it) => ({ ...it }));
+            items = (recalc.items || []).map(normalizePreviewItem);
             render();
-            showToast('已依補充說明完成重算！');
+            showToast('✅ 已依實際吃法重算細項與總熱量！');
           } catch (err) {
             hideLoading();
             showErrorModal(err);
           }
         });
+
+        recalculateMealTotals();
       };
 
       sheet.querySelector('#btn-mp-cancel')?.addEventListener('click', close);
-      sheet.querySelector('#btn-mp-save')?.addEventListener('click', () => {
-        syncItemsFromDom();
-        const selected = items.filter((it) => it.selected && it.name.trim());
-        if (selected.length === 0) {
-          showToast('請至少勾選一筆食物');
+      saveBtn?.addEventListener('click', () => {
+        syncDateMealFromDom();
+        const { selected, totalKcal } = recalculateMealTotals();
+        const validSelected = selected.filter((it) => it.name.trim());
+        if (validSelected.length === 0) {
+          showToast('請至少勾選一筆有品名的食物細項');
           return;
         }
         const shouldLearn = container.querySelector('#mp-learn-check')?.checked ?? true;
         const baseNow = Date.now();
         const targetTs = replaceDateKeepingTime(baseNow, chosenDateIso);
 
+        const adjustedDetailSnapshot = validSelected.map((it) => ({
+          name: it.name.trim(),
+          weightGrams: Math.round(it.weightGrams),
+          calories: Math.round(it.calories),
+          proteinGrams: it.proteinGrams,
+          fatGrams: it.fatGrams,
+          carbsGrams: it.carbsGrams,
+          portionRatio: it.portionRatio
+        }));
+
         let learnedCount = 0;
-        selected.forEach((it, idx) => {
+        validSelected.forEach((it, idx) => {
+          const portionTag =
+            it.portionRatio !== null && it.portionRatio !== 1
+              ? `（食用 ${Math.round(it.portionRatio * 100)}%）`
+              : '';
+          const combinedNote = [it.reasoning, portionTag].filter(Boolean).join(' ').trim();
+
           store.addFoodEntry({
             dateIso: chosenDateIso,
-            name: it.name,
+            name: it.name.trim(),
             category: it.category,
             mealType: chosenMealType,
-            weightGrams: it.weightGrams,
-            calories: it.calories,
+            weightGrams: Math.round(it.weightGrams),
+            calories: Math.round(it.calories),
             proteinGrams: it.proteinGrams,
             fatGrams: it.fatGrams,
             carbsGrams: it.carbsGrams,
-            note: it.reasoning || '',
+            note: combinedNote,
             sourceType: currentResult.sourceType || 'AI_MEAL',
             aiOriginalGrams: it.aiOriginalGrams,
             aiOriginalCalories: it.aiOriginalCalories,
+            adjustedPortion: it.portionRatio,
+            mealItems: adjustedDetailSnapshot,
             createdAt: targetTs + idx
           });
 
           const modified =
             it.name.trim() !== String(it.aiOriginalName || '').trim() ||
             Math.abs(it.weightGrams - (it.aiOriginalGrams || 0)) >= 1 ||
-            it.calories !== (it.aiOriginalCalories || 0) ||
+            Math.round(it.calories) !== Math.round(it.aiOriginalCalories || 0) ||
             Boolean(it.calibrationNote);
 
           if (shouldLearn && modified) {
             store.upsertCalibration({
               category: it.category,
-              foodName: it.name,
+              foodName: it.name.trim(),
               aiGrams: it.aiOriginalGrams,
               aiCalories: it.aiOriginalCalories,
-              userGrams: it.weightGrams,
-              userCalories: it.calories,
-              note: it.calibrationNote || '預覽確認時手動微調'
+              userGrams: Math.round(it.weightGrams),
+              userCalories: Math.round(it.calories),
+              note: it.calibrationNote || (portionTag ? `預覽微調${portionTag}` : '預覽確認時手動微調')
             });
             learnedCount++;
           }
@@ -847,8 +1165,8 @@ export function openMealPreviewModal({ analysisResult, targetDateIso, onSaved })
 
         showToast(
           learnedCount > 0
-            ? `已寫入 ${selected.length} 筆飲食，並學習 ${learnedCount} 條校準規則`
-            : `已寫入 ${selected.length} 筆飲食紀錄`
+            ? `已寫入 ${validSelected.length} 項（共 ${totalKcal} kcal），並學習 ${learnedCount} 條校準規則`
+            : `已寫入 ${validSelected.length} 項（共 ${totalKcal} kcal）`
         );
         close();
         if (typeof onSaved === 'function') onSaved(chosenDateIso);

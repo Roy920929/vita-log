@@ -2,7 +2,7 @@
 // VITA log — Domain Models, BMR/Weight Goal Math, Macro Budget & Date Helpers
 // ============================================================================
 
-export const APP_VERSION = 'v3.6';
+export const APP_VERSION = 'v2.0.0';
 
 export const DEFAULT_MODEL_ID = 'gemini-3.5-flash-lite';
 
@@ -88,6 +88,22 @@ export const WORKOUT_PRESETS = [
   { name: '核心／瑜珈', workoutType: '伸展核心', defaultMinutes: 30, kcalPerMinute: 3.5 }
 ];
 
+export const QUICK_ACTIVITY_PRESETS = [
+  { id: 'walk', emoji: '🚶', name: '慢走 / 散步', workoutType: '日常步行', met: 2.8, defaultMinutes: 30 },
+  { id: 'dog', emoji: '🐕', name: '遛狗', workoutType: '日常步行', met: 3.0, defaultMinutes: 20 },
+  { id: 'bike', emoji: '🚴', name: '騎車 / 通勤', workoutType: '日常通勤', met: 4.5, defaultMinutes: 30 },
+  { id: 'home_strength', emoji: '🏋️', name: '居家肌力 / 引體', workoutType: '徒手肌力', met: 4.5, defaultMinutes: 20 },
+  { id: 'jog', emoji: '🏃', name: '慢跑', workoutType: '有氧跑步', met: 7.0, defaultMinutes: 30 },
+  { id: 'chores', emoji: '🧹', name: '家務 / 陪玩', workoutType: '日常活動', met: 3.3, defaultMinutes: 30 }
+];
+
+export function calculateQuickActivityKcal(met, weightKg, minutes) {
+  const safeMet = Math.max(1.0, Number(met) || 2.8);
+  const safeWeight = clamp(Number(weightKg) || 70, 30, 220);
+  const safeMin = Math.max(1, Number(minutes) || 15);
+  return Math.max(1, Math.round(safeMet * safeWeight * (safeMin / 60)));
+}
+
 export const DEFAULT_PROFILE = {
   age: 30,
   heightCm: 172,
@@ -121,7 +137,9 @@ export const DEFAULT_PROFILE = {
   workoutDayThresholdKcal: 250,
   dailyWaterGoalMl: 2500,
   dietaryPreferences: '減脂高蛋白、台灣外食與超商友善、少油炸少含糖飲料',
-  iosShortcutName: 'VITA同步'
+  iosShortcutName: 'VITA同步',
+  themeStyle: 'emerald-dark',
+  layoutDensity: 'comfort'
 };
 
 export function clamp(val, min, max) {

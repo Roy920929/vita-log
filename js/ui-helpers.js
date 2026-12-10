@@ -11,18 +11,47 @@ export function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-export function showToast(message, durationMs = 2400) {
+export function showToast(message, durationOrOptions = 2400) {
   const root = document.getElementById('toast-root');
   if (!root) return;
+
+  const opts =
+    typeof durationOrOptions === 'object' && durationOrOptions !== null
+      ? durationOrOptions
+      : { durationMs: Number(durationOrOptions) || 2400 };
+  const durationMs = opts.durationMs || (opts.actionLabel ? 4200 : 2400);
+
   const el = document.createElement('div');
-  el.className = 'toast';
-  el.textContent = message;
-  root.appendChild(el);
-  setTimeout(() => {
+  el.className = opts.actionLabel ? 'toast toast-with-action' : 'toast';
+
+  const textSpan = document.createElement('span');
+  textSpan.className = 'toast-text';
+  textSpan.textContent = message;
+  el.appendChild(textSpan);
+
+  let dismissed = false;
+  const dismiss = () => {
+    if (dismissed) return;
+    dismissed = true;
     el.style.opacity = '0';
     el.style.transition = 'opacity 0.2s ease';
     setTimeout(() => el.remove(), 220);
-  }, durationMs);
+  };
+
+  if (opts.actionLabel && typeof opts.onAction === 'function') {
+    const actionBtn = document.createElement('button');
+    actionBtn.type = 'button';
+    actionBtn.className = 'toast-action-btn';
+    actionBtn.textContent = opts.actionLabel;
+    actionBtn.addEventListener('click', () => {
+      opts.onAction();
+      dismiss();
+    });
+    el.appendChild(actionBtn);
+  }
+
+  root.appendChild(el);
+  setTimeout(dismiss, durationMs);
 }
 
 export function showLoading(title = 'AI 分析中...', sub = '正在與 Gemini 連線並結構化估算營養素') {

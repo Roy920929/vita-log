@@ -740,18 +740,20 @@ export async function recalculateMealAnalysis({
     ? `原始文字描述：${currentResult.originalTextInput}\n`
     : '';
 
-  const prompt = `你是一位專業的台灣營養師。請根據使用者「新補充的關鍵細節」，重新修正以下餐點分析清單的克數、熱量與三大營養素，並回傳完整更新後的 JSON Schema。
+  const prompt = `你是一位專業的台灣營養師。請根據使用者「實際吃法與調整指令」，重新修正以下餐點細項清單（items[]）的品項、克數、熱量與三大營養素，並回傳完整更新後的 JSON Schema。
 
-${originalContext}【目前辨識清單】
+${originalContext}【目前辨識細項清單】
 ${currentJson}
 
-【使用者補充的細節（請務必確實反映在數值調整上）】
+【使用者實際吃法 / 調整指令（最高優先，務必嚴格執行）】
 ${cleanNote}
 
-調整原則：
-1. 嚴格反映補充細節（例如：去皮應大幅降低脂肪與熱量；只吃一半應將對應品項重量與熱量減半；微糖/去冰/少醬/醬另放應相應調整碳水與油脂；補記額外配料應新增或修正單品）。
-2. 未受補充細節影響的單品請保持原本合理的估算數值。
-3. 在 reasoning 與 overallSummary 明確寫出已依「${cleanNote}」完成重算。${calBlock}`;
+嚴格調整原則：
+1. **刪除未食用項目**：若使用者指明「主食不吃」、「青菜沒吃」、「某樣配菜不吃」，請直接將該項目從回傳的 items 陣列中移除（不可保留）。
+2. **去皮／去醬／去湯底**：若指明「肉類去皮」或「雞腿去皮」，請顯著扣除雞皮/外皮脂肪與熱量；若指明「醬汁/湯底不喝」或「醬另放」，請扣除淋汁／湯底油脂與鈉／碳水熱量。
+3. **比例與指定重量／數量**：若指明「白飯吃一半」、「整份只吃一半」或具體克數/數量（如「豆腐實際 150g」），請精確依比例或實際重量重算該細項的 weightGrams、calories、proteinGrams、fatGrams、carbsGrams。
+4. **保持其餘細項穩定**：未受調整指令影響的單品請保留合理原數值；若使用者補記新食材請新增獨立細項。
+5. 在每個異動細項的 reasoning 與 overallSummary 中清楚註記已依「${cleanNote}」完成調整重算。${calBlock}`;
 
   const schema = buildMealAnalysisSchema();
   const requestBody = currentResult.imageBase64
